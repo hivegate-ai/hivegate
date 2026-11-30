@@ -141,7 +141,7 @@ tenacity==9.1.4
 truststore==0.10.5
 typer==0.29.2
 types-cachetools==7.0.0.20260713
-types-dateparser==1.4.3.20260907
+types-dateparser==1.4.3.20261122
 types-requests==2.33.0.20261030
 typing-extensions==4.16.0
 typing-inspection==0.4.5
