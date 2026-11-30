@@ -744,6 +744,7 @@ async def commit_response_streamer_v2(
                 failure = run_error_event(event_data, body.model)
                 if failure is not None:
                     if not event_data.get("parent_run_id"):
+                        failure["tools"] = call_outcomes(cached_run.tools)
                         yield _format_sse_event("error", failure)
                         return
                     event_data = failure
@@ -766,7 +767,7 @@ async def commit_response_streamer_v2(
         raise
     except (ModelAuthenticationError, ModelProviderError) as e:
         collector.fail(f"{type(e).__name__}: {e}")
-        yield _format_sse_event("error", error_payload(body.model, e))
+        yield _format_sse_event("error", {**error_payload(body.model, e), "tools": call_outcomes(cached_run.tools)})
     except Exception as e:
         # Log the error and send error event to client
         logging.error(f"Error during streaming commit response: {type(e).__name__}: {str(e)}")
@@ -1749,6 +1750,14 @@ async def commit_agent_chat_v2(
                 response = await agent.acontinue_run(
                     run_id=body.run_id, requirements=requirements_for(cached_run, cached_run.tools), stream=False
                 )
+            except (ModelAuthenticationError, ModelProviderError) as e:
+                # A thrown provider error answers like a returned ERROR run, and drops the run the same way.
+                collector.fail(f"{type(e).__name__}: {e}")
+                await record_usage(collector)
+                _run_cache.pop(body.run_id, None)
+                return JSONResponse(
+                    {**error_payload(body.model, e), "tools": call_outcomes(cached_run.tools)}, status_code=502
+                )
             except Exception as e:
                 collector.fail(f"{type(e).__name__}: {e}")
                 await record_usage(collector)
@@ -1764,7 +1773,7 @@ async def commit_agent_chat_v2(
             if body.run_id in _run_cache:
                 del _run_cache[body.run_id]
 
-            failure_response = failed_run_response(response, body.model)
+            failure_response = failed_run_response(response, body.model, call_outcomes(cached_run.tools))
             if failure_response is not None:
                 return failure_response
 
@@ -1829,6 +1838,36 @@ def _parse_result(result: Any) -> Any:
 
     # Return original if we can't parse it
     return result
+
+
+def call_outcomes(tools: Any) -> List[Dict[str, Any]]:
+    """What became of each call the user decided, for a commit whose model call failed afterwards.
+
+    agno runs the approved calls before it calls the model, so they may have taken effect.
+    agno's agent continue runs the cached calls themselves, so they hold the outcomes.
+    A toolkit reports its own failures as an error card rather than raising. Any other approved
+    call counts as `ran`, so a toolkit that reports failure in another shape shows as `ran`.
+    """
+    outcomes = []
+    for tool in tools or []:
+        confirmed = getattr(tool, "confirmed", None)
+        if confirmed is None:
+            continue
+        result = _parse_result(getattr(tool, "result", None))
+        if not confirmed:
+            outcome = "declined"
+        elif getattr(tool, "tool_call_error", False) or (isinstance(result, dict) and result.get("card") == "error"):
+            outcome = "failed"
+        else:
+            outcome = "ran"
+        outcomes.append(
+            {
+                "tool_call_id": getattr(tool, "tool_call_id", None),
+                "tool_name": getattr(tool, "tool_name", None),
+                "outcome": outcome,
+            }
+        )
+    return outcomes
 
 
 def _parse_query_params(request: Request) -> Dict[str, Any]:

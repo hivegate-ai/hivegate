@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from agno.exceptions import ModelAuthenticationError, ModelProviderError
+from agno.models.response import ToolExecution
 from agno.run.agent import RunOutput
 from agno.run.base import RunStatus
 from agno.run.team import TeamRunOutput
@@ -381,10 +382,11 @@ def commit(request, monkeypatch):
     team = request.param == "team"
     cache = teams._team_run_cache if team else agents._run_cache
 
-    def post(runner, stream=False):
+    def post(runner, stream=False, tools=()):
         monkeypatch.setattr(agents, "get_agent", AsyncMock(return_value=(runner, None, "key", None)))
         monkeypatch.setattr(teams, "create_team", lambda **kwargs: runner)
-        cache["paused"] = CachedRun(SimpleNamespace(tools=[], requirements=None), ChatContext(None, "u1", "s1", "test"))
+        paused = SimpleNamespace(tools=list(tools), requirements=None)
+        cache["paused"] = CachedRun(paused, ChatContext(None, "u1", "s1", "test"))
         path = "/v2/teams/test/runs/commit" if team else "/v2/agents/test/chat/commit"
         body = {"run_id": "paused", "updated_tools": [], "model": MODEL, "user_id": "u1", "session_id": "s1"}
         return client.post(path, json={**body, "stream": stream})
@@ -528,3 +530,75 @@ def test_billing_error_on_commit_keeps_its_actionable_message(commit, stream):
     assert body["error_code"] == "provider_billing"
     assert "credits" in body["detail"]
     assert "secret-provider-token" not in response.text
+
+
+def decided_calls():
+    """A paused run's calls as agno leaves them when the model fails after the approved ones ran."""
+
+    def call(call_id, confirmed, result=None, tool_call_error=None):
+        return ToolExecution(
+            tool_call_id=call_id,
+            tool_name="update_task",
+            confirmed=confirmed,
+            result=result,
+            tool_call_error=tool_call_error,
+        )
+
+    return [
+        call("ran", True, result="{'id': 'task'}", tool_call_error=False),
+        call("raised", True, result="boom", tool_call_error=True),
+        # Toolkits catch their own errors and return an error card, which agno stores as a string.
+        call("card", True, result="{'card': 'error', 'message': 'Could not update the task (HTTP 500).'}"),
+        call("declined", False, tool_call_error=True),
+        call("undecided", None),
+    ]
+
+
+OUTCOMES = [
+    {"tool_call_id": "ran", "tool_name": "update_task", "outcome": "ran"},
+    {"tool_call_id": "raised", "tool_name": "update_task", "outcome": "failed"},
+    {"tool_call_id": "card", "tool_name": "update_task", "outcome": "failed"},
+    {"tool_call_id": "declined", "tool_name": "update_task", "outcome": "declined"},
+]
+
+
+@pytest.mark.parametrize("commit", ["agent"], indirect=True)
+def test_failed_commit_reports_what_became_of_each_decided_call(commit):
+    result = commit.output(run_id="paused", status=RunStatus.error, content=RAW_ERROR)
+    response = commit.post(Resumer(result=result), tools=decided_calls())
+    assert response.status_code == 502, response.text
+    assert response.json()["tools"] == OUTCOMES
+
+
+@pytest.mark.parametrize("commit", ["agent"], indirect=True)
+def test_streamed_commit_failure_reports_what_became_of_each_decided_call(commit):
+    runner = Resumer(events=[{"event": "RunContinued", "run_id": "paused"}, error_event(commit)])
+    response = commit.post(runner, stream=True, tools=decided_calls())
+    assert assert_stream_error(response)["tools"] == OUTCOMES
+
+
+@pytest.mark.parametrize("commit", ["agent"], indirect=True)
+def test_thrown_provider_error_on_streamed_commit_reports_each_decided_call(commit):
+    runner = Resumer(events=[{"event": "RunContinued", "run_id": "paused"}], exception=ModelProviderError(RAW_ERROR))
+    response = commit.post(runner, stream=True, tools=decided_calls())
+    assert assert_stream_error(response)["tools"] == OUTCOMES
+
+
+@pytest.mark.parametrize("commit", ["agent"], indirect=True)
+@pytest.mark.parametrize("error_class", [ModelProviderError, ModelAuthenticationError])
+def test_thrown_provider_error_on_commit_reports_each_decided_call(commit, error_class):
+    # A provider error agno raises instead of returning as an ERROR run.
+    runner = Resumer(exception=error_class(RAW_ERROR, status_code=401))
+    response = commit.post(runner, tools=decided_calls())
+    assert_safe_error(response)
+    assert response.json()["tools"] == OUTCOMES
+    assert "paused" not in commit.cache
+    assert commit.recorded[0].status == "error"
+
+
+def test_failed_chat_reports_no_calls(route):
+    # Outcomes belong to a commit: a chat's failed run made no decided calls.
+    result = route.output(run_id="r1", status=RunStatus.error, content=RAW_ERROR)
+    response = route.post(Runner(result=result))
+    assert response.status_code == 502, response.text
+    assert "tools" not in response.json()

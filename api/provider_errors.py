@@ -33,12 +33,18 @@ def error_payload(model: Any, error: Any = None) -> dict[str, Any]:
     return {"status": "error", "error": detail, "detail": detail, "error_code": code}
 
 
-def failed_run_response(response: Any, model: Any) -> JSONResponse | None:
-    """Agno returns ERROR run outputs instead of raising provider exceptions."""
+def failed_run_response(response: Any, model: Any, calls: list[dict[str, Any]] | None = None) -> JSONResponse | None:
+    """Agno returns ERROR run outputs instead of raising provider exceptions.
+
+    A commit passes `calls`, what became of each call the user decided, since they may have run before the model failed.
+    """
     run_status = getattr(response, "status", None)
     if str(getattr(run_status, "value", run_status)).lower() != "error":
         return None
-    return JSONResponse(error_payload(model, getattr(response, "content", None)), status_code=502)
+    payload = error_payload(model, getattr(response, "content", None))
+    if calls is not None:
+        payload["tools"] = calls
+    return JSONResponse(payload, status_code=502)
 
 
 def run_error_event(event: dict[str, Any], model: Any) -> dict[str, Any] | None:

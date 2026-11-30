@@ -220,9 +220,47 @@ async def test_a_failed_model_call_on_commit_answers_like_chat_and_drops_the_run
         error = reply.json()
     assert error["error_code"] == "model_provider_error"
     assert "secret-provider-detail" not in reply.text
-    # The run is dropped, and an approved call ran before the model failed.
+    # The run is dropped, and an approved call ran before the model failed. The reply says so.
     assert run_id not in agents._run_cache
     assert dispatched == ([PATCHED] if approve else [])
+    outcome = "ran" if approve else "declined"
+    assert error["tools"] == [{"tool_call_id": tool.tool_call_id, "tool_name": "update_task", "outcome": outcome}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [True, False])
+async def test_a_failed_commit_reports_an_approved_call_that_failed(app, monkeypatch, stream):
+    provider_http, _, _ = _serve_tasks_chat(
+        monkeypatch, ToolUseBlock(type="tool_use", id="toolu_update", name="update_task", input=UPDATE)
+    )
+    # Google Tasks refuses the update; the toolkit answers with an error card rather than raising.
+    broken = make_mock_client(lambda request: httpx.Response(500, json={"error": {"message": "backend-detail"}}))
+    monkeypatch.setitem(tasks._TASKS_PROVIDERS, GOOGLE_TASKS, lambda config: GoogleTasksProvider(config, http=broken))
+    request = {**OWNER, "stream": stream}
+
+    with provider_http, broken:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as gateway:
+            response = await gateway.post(
+                CHAT, json={**request, "stream": False, "message": "Update task", "timezone": "UTC", "locale": "en"}
+            )
+            assert response.status_code == 200, response.text
+            [(run_id, cached)] = agents._run_cache.items()
+            [tool] = cached.run.tools
+
+            def fail(**kwargs):
+                sent = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+                raise anthropic.InternalServerError("model-down", response=httpx.Response(500, request=sent), body=None)
+
+            model = agent_factory.create_model()
+            model.get_async_client = lambda: SimpleNamespace(messages=SimpleNamespace(create=fail, stream=fail))
+            decision = {"tool_call_id": tool.tool_call_id, "confirmed": True}
+            reply = await gateway.post(
+                CHAT + "/commit", json={**request, "run_id": run_id, "updated_tools": [decision]}
+            )
+
+    error = json.loads(reply.text.strip().split("\n\n")[-1].split("data: ", 1)[1]) if stream else reply.json()
+    assert error["tools"] == [{"tool_call_id": tool.tool_call_id, "tool_name": "update_task", "outcome": "failed"}]
+    assert "backend-detail" not in reply.text
 
 
 @pytest.mark.asyncio
