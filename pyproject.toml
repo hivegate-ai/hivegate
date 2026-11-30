@@ -57,7 +57,7 @@ dependencies = [
   "opentelemetry-instrumentation-httpx>=0.62b0",
   "opentelemetry-instrumentation-sqlalchemy>=0.62b0",
   # Observability - Sentry (backward compatibility)
-  "sentry-sdk>=2.74.0",
+  "sentry-sdk>=3.0.1",
   "mcp>=2.3.0",
   "msgpack>=1.2.3",
   "pydantic-settings>=2.14.2",
