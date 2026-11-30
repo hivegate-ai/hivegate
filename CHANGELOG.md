@@ -83,6 +83,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a paused run that is still cached resumes and the model replies to the refusal. A batch in
   which every call is declined is now committed. Skip still leaves a call undecided, and a batch
   with only skipped calls is not committed (#245)
+- When the model call fails on an agent commit, the 502 and the SSE `error` event now say what
+  became of each call the user decided: `tools` lists `tool_call_id`, `tool_name` and `outcome`,
+  which is `ran`, `failed` (it raised or returned an error card) or `declined`. Undecided calls
+  are left out; team commits and chat errors are unchanged. A provider error that agno raises
+  on a JSON agent commit, rather than returning a failed run, now gets the same 502 instead of a
+  500, and the paused run is dropped. The console CLI prints the list, so the user can tell
+  whether an approved action already happened before asking again (#265)
 - MCP server registry: `/v2/mcp-servers` registers an HTTP MCP server once (id, URL, transport,
   optional static headers). Header values are encrypted at rest and responses list only their
   names (#91)
