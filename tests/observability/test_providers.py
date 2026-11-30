@@ -215,6 +215,50 @@ class TestSentryTracingProvider(unittest.TestCase):
         self.assertEqual(call_kwargs["traces_sample_rate"], 0.5)
 
 
+class TestSentryTracingProviderRealSdk(unittest.TestCase):
+    """The provider against the installed sentry-sdk, unmocked: the mocked tests above can't catch an SDK API change."""
+
+    def setUp(self):
+        import sentry_sdk
+        from sentry_sdk.transport import Transport
+
+        from api.observability.providers.sentry_provider import SentryTracingProvider
+
+        class NullTransport(Transport):
+            def capture_envelope(self, envelope):
+                pass
+
+        real_init = sentry_sdk.init
+        self.init = patch("sentry_sdk.init", lambda **kwargs: real_init(transport=NullTransport, **kwargs))
+        self.init.start()
+        self.provider = SentryTracingProvider()
+        config = MagicMock()
+        config.sentry_dsn = "https://key@o0.ingest.sentry.io/1"
+        config.environment = "test"
+        config.sentry_traces_sample_rate = 1.0
+        config.sentry_profiles_sample_rate = 0.0
+        self.provider.initialize(config)
+
+    def tearDown(self):
+        import sentry_sdk
+
+        self.init.stop()
+        sentry_sdk.init()  # No DSN: deactivates the client for the tests that follow
+
+    def test_sdk_accepts_the_init_options(self):
+        # initialize() logs and swallows an SDK error, leaving the provider uninitialized.
+        self.assertTrue(self.provider._initialized)
+
+    def test_span_carries_its_name_and_attributes(self):
+        with self.provider.span("test-op", {"key": "value", "count": 3}) as span:
+            attributes = span.get_attributes()
+            self.assertEqual(attributes["sentry.op"], "test-op")
+            self.assertEqual(attributes["key"], "value")
+            self.assertEqual(attributes["count"], 3)
+            self.assertEqual(self.provider.get_current_span_id(), span.span_id)
+            self.assertEqual(self.provider.get_current_trace_id(), span.trace_id)
+
+
 class TestLogtailLoggingProvider(unittest.TestCase):
     """Test LogtailLoggingProvider (LOG-001 to LOG-007)."""
 

@@ -40,8 +40,10 @@ class SentryTracingProvider(TracingProvider):
             sentry_sdk.init(
                 dsn=config.sentry_dsn,
                 environment=config.environment,
-                # Add data like request headers and IP for users
-                send_default_pii=True,
+                # Collect user info (IP) and request headers; sentry-sdk 3 replaced
+                # send_default_pii with data_collection, which still filters
+                # auth/token/secret-like headers.
+                data_collection={"user_info": True},
                 # Tracing sample rate
                 traces_sample_rate=config.sentry_traces_sample_rate,
                 # Profiling sample rate
@@ -88,10 +90,8 @@ class SentryTracingProvider(TracingProvider):
         try:
             import sentry_sdk
 
-            with sentry_sdk.start_span(op=name, description=name) as span:
-                if attributes:
-                    for key, value in attributes.items():
-                        span.set_data(key, value)
+            # sentry-sdk 3 spans take a name and attributes; the op is the "sentry.op" attribute.
+            with sentry_sdk.start_span(name=name, attributes={"sentry.op": name, **(attributes or {})}) as span:
                 yield span
         except Exception as e:
             logger.debug(f"Error creating Sentry span: {e}")
