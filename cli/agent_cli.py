@@ -862,6 +862,15 @@ class ConsoleChatClient:
         # Return original if we can't parse it
         return result
 
+    def _print_call_outcomes(self, error: Any) -> None:
+        """After a commit fails, say what became of each decided call: an approved one may already have run."""
+        calls = error.get("tools") if isinstance(error, dict) else None
+        for call in calls or []:
+            outcome = {"ran": "ran", "failed": "failed", "declined": "declined, not run"}.get(call.get("outcome"))
+            print(
+                f"  • {call.get('tool_name') or 'unnamed tool'} (id={call.get('tool_call_id') or '-'}): {outcome or 'unknown'}"
+            )
+
     def _clear_committed_batch(self):
         """Forget the batch /commit would reopen. A later paused batch is remembered again when it arrives."""
         self._last_tools_payload = []
@@ -1003,6 +1012,11 @@ class ConsoleChatClient:
 
             if r.status_code != 200:
                 print(f"[error] {r.status_code}: {r.text}")
+                try:
+                    error = json.loads(r.text)
+                except ValueError:
+                    error = None  # Not a JSON body, so there are no call outcomes to show
+                self._print_call_outcomes(error)
                 return
 
             # The gateway accepted the batch: /commit must not offer it again
@@ -1310,6 +1324,7 @@ class ConsoleChatClient:
         if event_type == "error":
             error_msg = data.get("error", "Unknown error")
             print(f"\n[{ts}] [✗] Error: {error_msg}")
+            self._print_call_outcomes(data)
             return None
 
         # Handle streaming content
