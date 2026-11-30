@@ -318,13 +318,16 @@ The run resumes as with any other commit, even when every call is declined. A de
 }
 ```
 
-**Response (Model Error)**: On the gateway's agent and team commit routes, if the model call that follows the decisions fails, the commit answers like a failed chat: a 502 with `error_code`, or a final SSE `error` event when an agent commit streams. The paused run is dropped. Approved calls run before the model is called, so they may already have run; check before sending the request again:
+**Response (Model Error)**: On the gateway's agent and team commit routes, if the model call that follows the decisions fails, the commit answers like a failed chat: a 502 with `error_code`, or a final SSE `error` event when an agent commit streams. The paused run is dropped. Approved calls run before the model is called, so they may already have run. On an agent commit, `tools` says what became of each decided call: `ran`, `failed` (it raised or returned an error card) or `declined`. Check it before sending the request again:
 ```json
 {
   "status": "error",
   "error": "Model provider failed for gemini-2.5-pro; check GOOGLE_API_KEY, provider credits, and model availability.",
   "detail": "Model provider failed for gemini-2.5-pro; check GOOGLE_API_KEY, provider credits, and model availability.",
-  "error_code": "model_provider_error"
+  "error_code": "model_provider_error",
+  "tools": [
+    {"tool_call_id": "call_1", "tool_name": "update_task", "outcome": "ran"}
+  ]
 }
 ```
 

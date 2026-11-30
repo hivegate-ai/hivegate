@@ -275,3 +275,50 @@ def test_cli_commit_command_offers_a_later_paused_batch_after_a_commit(monkeypat
     # The commit reply paused again; the user cancelled, so that new batch (not the old one) is pending.
     assert client._last_run_id == "run-2"
     assert [t["tool_call_id"] for t in client._last_tools_payload] == ["call-2"]
+
+
+OUTCOMES = [
+    {"tool_call_id": "call-0", "tool_name": "update_task", "outcome": "ran"},
+    {"tool_call_id": "call-1", "tool_name": "delete_task", "outcome": "declined"},
+]
+MODEL_FAILED = {"status": "error", "error": "Model provider failed.", "error_code": "model_provider_error"}
+
+
+def test_cli_says_what_became_of_each_call_when_a_commit_fails(monkeypatch, capsys):
+    client, _ = _client(monkeypatch, ("confirm", "decline"), stream=False)
+    failed = json.dumps({**MODEL_FAILED, "tools": OUTCOMES})
+    monkeypatch.setattr(requests, "post", lambda *a, **k: SimpleNamespace(status_code=502, text=failed))
+
+    client.handle_single_response(PAUSED)
+
+    out = capsys.readouterr().out
+    assert "update_task (id=call-0): ran" in out
+    assert "delete_task (id=call-1): declined, not run" in out
+
+
+def test_cli_says_what_became_of_each_call_when_a_streamed_commit_fails(monkeypatch, capsys):
+    client, _ = _client(monkeypatch, ("confirm", "decline"), stream=True)
+    transport_client = httpx.Client
+    error_frame = f"event: error\ndata: {json.dumps({**MODEL_FAILED, 'tools': OUTCOMES})}\n\n"
+
+    def transport(request):
+        if request.url.path.endswith("/commit"):
+            return httpx.Response(200, text=error_frame)
+        return httpx.Response(200, text=_sse({"event": "RunStarted", "run_id": "run"}, PAUSED))
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: transport_client(transport=httpx.MockTransport(transport)))
+    client.handle_sse_stream("Update task")
+
+    out = capsys.readouterr().out
+    assert "update_task (id=call-0): ran" in out
+    assert "delete_task (id=call-1): declined, not run" in out
+
+
+def test_cli_names_an_unnamed_call_and_an_unknown_outcome(monkeypatch, capsys):
+    client, _ = _client(monkeypatch, ("confirm", "decline"), stream=False)
+    failed = json.dumps({**MODEL_FAILED, "tools": [{"tool_call_id": "call-0"}]})
+    monkeypatch.setattr(requests, "post", lambda *a, **k: SimpleNamespace(status_code=502, text=failed))
+
+    client.handle_single_response(PAUSED)
+
+    assert "unnamed tool (id=call-0): unknown" in capsys.readouterr().out
