@@ -5,6 +5,7 @@ import logging
 from contextlib import aclosing
 from functools import lru_cache
 from threading import Lock
+from types import SimpleNamespace
 from typing import Any, AsyncGenerator, Dict, List, Optional, cast, Union
 
 from agno.db.postgres import PostgresDb
@@ -243,6 +244,35 @@ def _register_paused_approvals(
         )
         register_pending_approval(notification)
         logging.info(f"Registered approval for tool {tool_name} in run {run_id}")
+
+
+def _pending_calls(run: Any) -> List[Any]:
+    """The tool calls a paused team run is waiting on, members' calls included.
+
+    agno copies a paused member's calls onto the team run's requirements, so they are not
+    in the team run's own `tools`. A run cached without requirements waits on its tools.
+    """
+    requirements = getattr(run, "requirements", None)
+    if not requirements:
+        return list(getattr(run, "tools", None) or [])
+    return [req.tool_execution for req in requirements if req.tool_execution is not None and not req.is_resolved()]
+
+
+def _tool_dicts(run: Any) -> List[Dict[str, Any]]:
+    """The team run's own tools, then the members' pending calls, as the JSON routes list them."""
+    tools = list(getattr(run, "tools", None) or [])
+    listed = {getattr(tool, "tool_call_id", None) for tool in tools}
+    tools += [call for call in _pending_calls(run) if getattr(call, "tool_call_id", None) not in listed]
+    return [
+        {
+            "tool_call_id": getattr(tool, "tool_call_id", None),
+            "tool_name": getattr(tool, "tool_name", None),
+            "requires_confirmation": getattr(tool, "requires_confirmation", False),
+            "tool_args": getattr(tool, "tool_args", None),
+            "result": getattr(tool, "result", None),
+        }
+        for tool in tools
+    ]
 
 
 ######################################################
@@ -942,18 +972,8 @@ async def create_team_run_v2(
         response_status = response.status if hasattr(response, "status") else None
         response_run_id = response.run_id if hasattr(response, "run_id") else None
 
-        # Convert tools to dict format
-        tools_dict = []
-        if hasattr(response, "tools") and response.tools:
-            for tool in response.tools:
-                tool_dict = {
-                    "tool_call_id": getattr(tool, "tool_call_id", None),
-                    "tool_name": getattr(tool, "tool_name", None),
-                    "requires_confirmation": getattr(tool, "requires_confirmation", False),
-                    "tool_args": getattr(tool, "tool_args", None),
-                    "result": getattr(tool, "result", None),
-                }
-                tools_dict.append(tool_dict)
+        # Convert tools to dict format; a paused member's calls are listed too, so they can be decided
+        tools_dict = _tool_dicts(response)
 
         # Cache the run for later commit if status is paused. RunStatus.paused is "PAUSED".
         if response_run_id and response_status == RunStatus.paused:
@@ -1039,18 +1059,34 @@ async def commit_team_run_v2(
             logging.warning(f"Commit refused: run {_log_safe(body.run_id)} belongs to a different chat")
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This run belongs to a different chat.")
 
-        # Update tools with user confirmations/edits
+        # A decision on a call the run isn't waiting on can't be applied: refuse it before anything
+        # runs, so the run stays paused for a corrected commit.
+        pending = _pending_calls(cached_run)
+        pending_ids = {getattr(call, "tool_call_id", None) for call in pending}
+        decided_ids = [tool.get("tool_call_id") or tool.get("id") for tool in body.updated_tools]
+        unknown = [tool_id for tool_id in decided_ids if tool_id is None or tool_id not in pending_ids]
+        if unknown:
+            logging.warning(f"Commit refused: run {_log_safe(body.run_id)} isn't waiting on {_log_safe(unknown)}")
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"The run isn't waiting on these tool calls: {', '.join(map(str, unknown))}",
+            )
+
+        # Update tools with user confirmations/edits. A member's call is only in the run's
+        # requirements, so the decision goes there as well as to the run's own tools. Both are
+        # copies: if the commit fails before the run continues, the cached run stays undecided,
+        # so a retry or a changed decision still applies.
+        tools = [copy.deepcopy(tool) for tool in cached_run.tools or []]
+        requirements = [copy.copy(req) for req in getattr(cached_run, "requirements", None) or []]
+        for req in requirements:
+            req.tool_execution = copy.deepcopy(req.tool_execution)
         UPDATABLE_FIELDS = {"tool_args", "args", "confirmed", "confirmation_note"}
-        for updated_tool_dict in body.updated_tools:
-            tool_id = updated_tool_dict.get("tool_call_id") or updated_tool_dict.get("id")
-            # Find and update the original tool object
-            for original_tool in cached_run.tools:
+        for updated_tool_dict, tool_id in zip(body.updated_tools, decided_ids):
+            for original_tool in tools + [req.tool_execution for req in requirements]:
                 if getattr(original_tool, "tool_call_id", None) == tool_id:
-                    # Update allowed fields
                     for key, value in updated_tool_dict.items():
                         if key in UPDATABLE_FIELDS and hasattr(original_tool, key):
                             setattr(original_tool, key, value)
-                    break
 
         # Recreate the team to continue execution
         db_team = get_team_info(db, team_id)
@@ -1096,7 +1132,9 @@ async def commit_team_run_v2(
         collector.input_text = "[commit continuation]"
         try:
             response = await team.acontinue_run(  # type: ignore[attr-defined]
-                run_id=body.run_id, requirements=requirements_for(cached_run, cached_run.tools), stream=False
+                run_id=body.run_id,
+                requirements=requirements_for(SimpleNamespace(requirements=requirements), tools),
+                stream=False,
             )
         except Exception as e:
             collector.fail(f"{type(e).__name__}: {e}")
@@ -1117,6 +1155,24 @@ async def commit_team_run_v2(
         failure_response = failed_run_response(response, usage_service.model_of(team)[0])
         if failure_response is not None:
             return failure_response
+
+        # Paused again (a call left undecided, or a member asking for another): say so, with the
+        # calls it waits on, and keep it for the next commit.
+        if getattr(response, "status", None) == RunStatus.paused:
+            tools_dict = _tool_dicts(response)
+            with _team_run_cache_lock:
+                _team_run_cache[body.run_id] = CachedRun(response, run_context)
+            _register_paused_approvals(body.run_id, team_id, tools_dict)
+            return TeamRunResponse(
+                content=response.content or "",  # type: ignore[arg-type]
+                team_id=team_id,
+                session_id=body.session_id or "",
+                model=body.model.value,
+                token_usage=token_usage,  # type: ignore[arg-type]
+                status=RunStatus.paused,  # type: ignore[arg-type]
+                run_id=body.run_id,
+                tools=tools_dict,
+            )
 
         return TeamRunResponse(
             content=response.content or "",  # type: ignore[arg-type]

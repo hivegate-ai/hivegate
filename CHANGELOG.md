@@ -44,6 +44,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agno 3.2.0 or later, which records it (#253)
 
 ### Fixed
+- A team commit now applies a decision on a member agent's call. It used to apply decisions only
+  to the team's own calls, so an approved member call never ran, and the route answered 200
+  `completed` while the run was still paused. A non-streaming team run that pauses on a member
+  now lists the member's call in `tools`, so a JSON client can decide on it. A team commit that
+  leaves the run paused, because a call was left undecided or a member asks for another, answers
+  `status: PAUSED` with the pending calls in `tools`, and the run can be committed again. A
+  decision on a call the run isn't waiting on, or with no `tool_call_id`, gets a 422 naming it;
+  nothing runs and the run stays paused. A team commit that fails before the run continues no
+  longer leaves its decisions on the paused run, so a later commit that decides nothing doesn't
+  run an earlier approval (#279)
 - A failed model call on an agent or team commit now answers like a failed chat: HTTP 502 with
   `error_code`, or a final SSE `error` event for a streamed agent commit, without the provider's error text.
   It used to answer 200 with `status: completed`, and a streamed commit passed the provider's raw
