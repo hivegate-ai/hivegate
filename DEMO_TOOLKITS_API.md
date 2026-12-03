@@ -311,6 +311,15 @@ The run resumes as with any other commit, even when every call is declined. A de
 }
 ```
 
+**Response (Unknown Call)**: On the gateway's team commit route, every decision must name a call the run is waiting on, by `tool_call_id`: the team's own or a member agent's. Otherwise the commit returns a 422 naming the calls, nothing runs, and the run stays paused:
+```json
+{
+  "detail": "The run isn't waiting on these tool calls: call_9"
+}
+```
+
+**Response (Paused Again)**: On the gateway's team commit route, if the run is still paused after the decisions (a call was left undecided, or a member asks for another), the commit returns `status: PAUSED` with the run's `run_id` and its calls in `tools`, as a paused team run does. Commit it again with that `run_id`.
+
 **Response (Connection Gone)**: On the gateway's agent commit route, for an agent without MCP servers, an approved call runs against the provider it was planned for, even if another provider has been connected since. If that provider is no longer connected, the commit returns a 409, nothing runs, and the paused run is dropped:
 ```json
 {
