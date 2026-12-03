@@ -427,7 +427,9 @@ HiveGate is built in the open, and these people have contributed to it:
   started the run: same API key, user, session and agent or team (#266), and made an approved
   call run only against the provider it was planned for, or answer 409 if that provider is gone (#269),
   and made a commit whose model call fails answer like a failed chat, a 502 or an SSE `error` event (#271),
-  and made that failure say what became of each call the user decided: ran, failed or declined (#273)
+  and made that failure say what became of each call the user decided: ran, failed or declined (#273),
+  and made a team commit apply the user's decisions to its member agents' calls, instead of
+  ignoring them and answering `completed` (#280)
 - [@arpitkjaiswal](https://github.com/arpitkjaiswal) — documented the Bright Data toolkit's three
   settings in the README's Environment Variables table (#147)
 - [@rayulumukku](https://github.com/rayulumukku) — made a chat agent with an MCP server it can't
