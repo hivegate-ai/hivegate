@@ -1060,11 +1060,16 @@ async def commit_team_run_v2(
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This run belongs to a different chat.")
 
         # A decision on a call the run isn't waiting on can't be applied: refuse it before anything
-        # runs, so the run stays paused for a corrected commit.
+        # runs, so the run stays paused for a corrected commit. Entries without a decision don't
+        # count: the team CLI sends back the whole pause, the team's finished calls included.
         pending = _pending_calls(cached_run)
         pending_ids = {getattr(call, "tool_call_id", None) for call in pending}
-        decided_ids = [tool.get("tool_call_id") or tool.get("id") for tool in body.updated_tools]
-        unknown = [tool_id for tool_id in decided_ids if tool_id is None or tool_id not in pending_ids]
+        updates = [(tool, tool.get("tool_call_id") or tool.get("id")) for tool in body.updated_tools]
+        unknown = [
+            tool_id
+            for tool, tool_id in updates
+            if tool.get("confirmed") is not None and (tool_id is None or tool_id not in pending_ids)
+        ]
         if unknown:
             logging.warning(f"Commit refused: run {_log_safe(body.run_id)} isn't waiting on {_log_safe(unknown)}")
             raise HTTPException(
@@ -1081,7 +1086,7 @@ async def commit_team_run_v2(
         for req in requirements:
             req.tool_execution = copy.deepcopy(req.tool_execution)
         UPDATABLE_FIELDS = {"tool_args", "args", "confirmed", "confirmation_note"}
-        for updated_tool_dict, tool_id in zip(body.updated_tools, decided_ids):
+        for updated_tool_dict, tool_id in updates:
             for original_tool in tools + [req.tool_execution for req in requirements]:
                 if getattr(original_tool, "tool_call_id", None) == tool_id:
                     for key, value in updated_tool_dict.items():

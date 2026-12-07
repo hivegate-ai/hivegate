@@ -241,6 +241,46 @@ class TeamMemberCommitTest(unittest.TestCase):
         self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.deleted, [])
 
+    def test_a_commit_shaped_like_the_team_clis_runs_the_approved_member_call(self):
+        # cli/team_cli.py sends back the pause's whole `tools` list, the team's delegation call
+        # included, with `confirmed` set only on the calls the user decided.
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        pause = self.client.post("/v2/teams/t1/runs", json={"message": "delete budget 7", "stream": False}).json()
+        tools = [dict(tool) for tool in pause["tools"]]
+        self.assertIn("toolu_delegate", [tool["tool_call_id"] for tool in tools])
+        member_call = next(tool for tool in tools if tool["tool_call_id"] == "toolu_delete_7")
+        member_call["confirmed"] = True
+        member_call["confirmation_note"] = "delete-budget"
+
+        response = self.commit(pause["run_id"], *tools)
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "completed")
+        self.assertEqual(self.deleted, [7])
+
+    def test_an_undecided_entry_for_a_call_the_run_isnt_waiting_on_is_ignored(self):
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(
+            run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True}, {"tool_call_id": "nope", "tool_args": {}}
+        )
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.deleted, [7])
+
+    def test_an_unknown_call_declined_alongside_undecided_entries_is_refused(self):
+        # Only entries without `confirmed` are skipped: a decline (`confirmed: false`) still counts.
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_delegate"}, {"tool_call_id": "nope", "confirmed": False})
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertIn("nope", response.json()["detail"])
+        self.assertNotIn("toolu_delegate", response.json()["detail"])
+        self.assertEqual(len(self.worker.requests), 1)
+
     def test_a_member_pausing_again_is_answered_paused_with_its_new_call(self):
         self.script(_Script(DELEGATE), _Script(DELETE_7, DELETE_8))
         run_id = self.chat()

@@ -311,7 +311,7 @@ The run resumes as with any other commit, even when every call is declined. A de
 }
 ```
 
-**Response (Unknown Call)**: On the gateway's team commit route, every decision must name a call the run is waiting on, by `tool_call_id`: the team's own or a member agent's. Otherwise the commit returns a 422 naming the calls, nothing runs, and the run stays paused:
+**Response (Unknown Call)**: On the gateway's team commit route, every decision (an entry with `confirmed` set) must name a call the run is waiting on, by `tool_call_id`: the team's own or a member agent's. Otherwise the commit returns a 422 naming the calls, nothing runs, and the run stays paused. Entries without `confirmed` aren't checked, so a client can send back the paused run's whole `tools` list:
 ```json
 {
   "detail": "The run isn't waiting on these tool calls: call_9"
