@@ -1141,24 +1141,18 @@ class ConsoleTeamChatClient:
         return result
 
     def _should_wait_for_user_input(self, t: Dict[str, Any]) -> bool:
-        """
-        Check if tool is waiting for user input/confirmation.
-        Returns True if BOTH conditions are met:
-        - confirmation_required flag exists and is True, AND
-        - Tool name is in the list of confirmable tools
-        """
-        # Check if confirmation_required field exists and is True
-        if "requires_confirmation" not in t or t["requires_confirmation"] is not True:
-            return False
+        """Prompt only for calls that still need a decision."""
+        return t.get("requires_confirmation") is True and t.get("confirmed") is None and t.get("result") is None
 
-        # If we get here, requires_confirmation is True
-        # Additional check: tool name should be recognized (optional filtering)
-        return True
+    def _clear_committed_batch(self):
+        """Forget the accepted batch before handling any new pause."""
+        self._last_tools_payload = []
+        self._last_run_id = None
 
     def _prompt_and_commit_tools_if_needed(self, data: Dict[str, Any]):
         """
         If server returned confirmable tool calls, prompt the user to confirm/edit,
-        then call /commit with the updated tools list. Repeat while needed.
+        then call /commit once. A paused reply offers the next batch.
         """
         # Extract tools first
         tools = self._extract_tools(data)
@@ -1175,108 +1169,103 @@ class ConsoleTeamChatClient:
             # warn but don't return (the server may have forgotten to set status to paused)
             logger.warning(f"Found confirmable tools but status is '{status}', proceeding anyway")
 
-        # Loop until there are no more confirmables (server may chain further pauses)
-        while True:
-            # Extract run_id from the response data
-            run_id = data.get("run_id")
-            if not run_id:
-                # Fallback: check if it's nested in output
-                run_id = data.get("output", {}).get("run_id")
+        # Extract run_id from the response data
+        run_id = data.get("run_id")
+        if not run_id:
+            # Fallback: check if it's nested in output
+            run_id = data.get("output", {}).get("run_id")
 
-            if not run_id:
-                print("[warn] No run_id found in response, cannot commit tools")
-                return
+        if not run_id:
+            print("[warn] No run_id found in response, cannot commit tools")
+            return
 
-            # Remember last tools and run_id for /commit command
-            self._last_tools_payload = tools
-            self._last_run_id = run_id
+        # Remember last tools and run_id for /commit command
+        self._last_tools_payload = tools
+        self._last_run_id = run_id
 
-            confirmables = [t for t in tools if self._should_wait_for_user_input(t)]
-            if not confirmables:
-                return  # nothing to commit
+        print("\n=== Pending tool confirmation(s) ===")
+        for idx, t in enumerate(confirmables, 1):
+            print(f" [{idx}] {t.get('tool_name') or t.get('name')} id={t.get('tool_call_id') or t.get('id')}")
+            print(f"      args: {json.dumps(t.get('tool_args') or t.get('args') or {}, ensure_ascii=False)}")
 
-            print("\n=== Pending tool confirmation(s) ===")
-            for idx, t in enumerate(confirmables, 1):
-                print(f" [{idx}] {t.get('tool_name') or t.get('name')} id={t.get('tool_call_id') or t.get('id')}")
-                print(f"      args: {json.dumps(t.get('tool_args') or t.get('args') or {}, ensure_ascii=False)}")
+        # Use InquirerPy to handle each confirmable tool
+        updated_tools: List[Dict[str, Any]] = [dict(t) for t in tools]  # preserve the uncommitted batch
+        tools_to_confirm = []
+        should_cancel = False
 
-            # Use InquirerPy to handle each confirmable tool
-            updated_tools: List[Dict[str, Any]] = tools[:]  # start from entire tools payload
-            tools_to_confirm = []
-            should_cancel = False
+        for confirmable in confirmables:
+            try:
+                result = self.dialog_builder.build_dialog_for_tool(confirmable)
+                action = result["action"]
+                edited_args = result["edited_args"]
 
-            for confirmable in confirmables:
-                try:
-                    result = self.dialog_builder.build_dialog_for_tool(confirmable)
-                    action = result["action"]
-                    edited_args = result["edited_args"]
-
-                    if action == "cancel":
-                        print("[info] Cancelled tool confirmation.")
-                        should_cancel = True
-                        break
-                    elif action == "skip":
-                        print(f"[info] Skipped tool: {confirmable.get('tool_name') or confirmable.get('name')}")
-                        continue
-                    elif action == "confirm":
-                        # Update the tool's args in the payload
-                        tool_id = confirmable.get("tool_call_id") or confirmable.get("id")
-                        for t in updated_tools:
-                            if (t.get("tool_call_id") or t.get("id")) == tool_id:
-                                # Update args with edited values
-                                if "tool_args" in t:
-                                    t["tool_args"] = edited_args
-                                else:
-                                    t["args"] = edited_args
-                                # Mark as confirmed
-                                t["confirmed"] = True
-                                t["confirmation_note"] = (t.get("tool_name") or t.get("name") or "confirm").replace(
-                                    "_", "-"
-                                )
-                                tools_to_confirm.append(t)
-                                break
-                        print(f"[info] Confirmed tool: {confirmable.get('tool_name') or confirmable.get('name')}")
-
-                except (KeyboardInterrupt, EOFError):
-                    print("\n[info] Confirmation interrupted by user.")
+                if action == "cancel":
+                    print("[info] Cancelled tool confirmation.")
                     should_cancel = True
                     break
+                elif action == "skip":
+                    print(f"[info] Skipped tool: {confirmable.get('tool_name') or confirmable.get('name')}")
+                    continue
+                elif action == "confirm":
+                    # Update the tool's args in the payload
+                    tool_id = confirmable.get("tool_call_id") or confirmable.get("id")
+                    for t in updated_tools:
+                        if (t.get("tool_call_id") or t.get("id")) == tool_id:
+                            # Update args with edited values
+                            if "tool_args" in t:
+                                t["tool_args"] = edited_args
+                            else:
+                                t["args"] = edited_args
+                            # Mark as confirmed
+                            t["confirmed"] = True
+                            t["confirmation_note"] = (t.get("tool_name") or t.get("name") or "confirm").replace(
+                                "_", "-"
+                            )
+                            tools_to_confirm.append(t)
+                            break
+                    print(f"[info] Confirmed tool: {confirmable.get('tool_name') or confirmable.get('name')}")
 
-            if should_cancel or not tools_to_confirm:
-                if not tools_to_confirm and not should_cancel:
-                    print("[info] No tools confirmed.")
+            except (KeyboardInterrupt, EOFError):
+                print("\n[info] Confirmation interrupted by user.")
+                should_cancel = True
+                break
+
+        if should_cancel or not tools_to_confirm:
+            if not tools_to_confirm and not should_cancel:
+                print("[info] No tools confirmed.")
+            return
+
+        # Commit
+        commit_payload = {
+            "run_id": run_id,
+            "updated_tools": updated_tools,
+            "stream": self.stream_flag,
+            "user_id": self.user_id,
+            "session_id": self.session_id,
+            "model": self.model,
+        }
+        print(f"\n[commit] POST {self.commit_endpoint} ...")
+        print(f"[debug] Sending {len(updated_tools)} tools")
+
+        # Handle streaming vs non-streaming commit
+        if self.stream_flag:
+            # Use SSE streaming for commit response
+            self._handle_commit_sse_stream(commit_payload)
+        else:
+            # Non-streaming commit
+            try:
+                r = requests.post(self.commit_endpoint, json=commit_payload, timeout=180)
+            except requests.RequestException as e:
+                print(f"[error] commit failed: {e}")
                 return
 
-            # Commit
-            commit_payload = {
-                "run_id": run_id,
-                "updated_tools": updated_tools,
-                "stream": self.stream_flag,
-                "user_id": self.user_id,
-                "session_id": self.session_id,
-                "model": self.model,
-            }
-            print(f"\n[commit] POST {self.commit_endpoint} ...")
-            print(f"[debug] Sending {len(updated_tools)} tools")
+            if r.status_code != 200:
+                print(f"[error] {r.status_code}: {r.text}")
+                return
 
-            # Handle streaming vs non-streaming commit
-            if self.stream_flag:
-                # Use SSE streaming for commit response
-                self._handle_commit_sse_stream(commit_payload)
-            else:
-                # Non-streaming commit
-                try:
-                    r = requests.post(self.commit_endpoint, json=commit_payload, timeout=180)
-                except requests.RequestException as e:
-                    print(f"[error] commit failed: {e}")
-                    return
-
-                if r.status_code != 200:
-                    print(f"[error] {r.status_code}: {r.text}")
-                    return
-
-                resp = r.json()
-                self.handle_single_response(resp)
+            self._clear_committed_batch()
+            resp = r.json()
+            self.handle_single_response(resp)
 
     def handle_single_response(self, resp: Dict[str, Any]):
         """Handle non-streaming response."""
@@ -1503,10 +1492,10 @@ class ConsoleTeamChatClient:
 
                     print(f"\n\n[{self.format_timestamp()}] [SSE stream ended - {event_count} events]")
 
-                    # After stream ends, check the last tool from the last event for confirmation
+                    # Offer every pending call in the paused batch.
                     if last_event_tools:
                         accumulated_data = {
-                            "tools": [last_event_tools[-1]],  # Only the last tool from last event
+                            "tools": last_event_tools,
                             "status": last_event_status,
                             "run_id": last_event_run_id,
                         }
@@ -1528,7 +1517,14 @@ class ConsoleTeamChatClient:
             with httpx.Client(timeout=300.0) as client:
                 with client.stream("POST", self.commit_endpoint, json=commit_payload) as response:
                     if response.status_code != 200:
+                        response.read()
                         print(f"[error] {response.status_code}: {response.text}")
+                        return
+
+                    self._clear_committed_batch()
+                    if response.headers.get("content-type", "").startswith("application/json"):
+                        response.read()
+                        self.handle_single_response(response.json())
                         return
 
                     event_count = 0
@@ -1598,10 +1594,10 @@ class ConsoleTeamChatClient:
 
                     print(f"\n\n[{self.format_timestamp()}] [commit SSE stream ended - {event_count} events]")
 
-                    # After stream ends, check the last tool from the last event for confirmation (chain commits)
+                    # Offer the entire new batch when the resumed run pauses again.
                     if last_event_tools:
                         accumulated_data = {
-                            "tools": [last_event_tools[-1]],  # Only the last tool from last event
+                            "tools": last_event_tools,
                             "status": last_event_status,
                             "run_id": last_event_run_id,
                         }

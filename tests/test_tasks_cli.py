@@ -29,13 +29,13 @@ PAUSED = {
 }
 
 
-def _client(monkeypatch, decisions, stream, reason=""):
+def _client(monkeypatch, decisions, stream, reason="", kind="agent"):
     """Load the CLI with InquirerPy stubbed: actions come from `decisions`, the reason for declining a call is
     `reason`, and other prompts keep their defaults."""
     directory = Path(__file__).resolve().parents[1] / "cli"
     monkeypatch.syspath_prepend(str(directory))
     monkeypatch.setattr("logging.handlers.RotatingFileHandler", lambda *args, **kwargs: logging.NullHandler())
-    logger = logging.getLogger("agent_cli")
+    logger = logging.getLogger(f"{kind}_cli")
     monkeypatch.setattr(logger, "handlers", [])
     monkeypatch.setattr(logger, "level", logger.level)
     select = Mock(side_effect=[SimpleNamespace(execute=lambda action=action: action) for action in decisions])
@@ -55,12 +55,13 @@ def _client(monkeypatch, decisions, stream, reason=""):
     with patch.dict(sys.modules, terminal_stubs):
         for name in ("client_ui.dialogs", "client_ui.formatters", "client_ui"):
             sys.modules.pop(name, None)
-        cli = runpy.run_path(str(directory / "agent_cli.py"))
-    client_class = cli["ConsoleChatClient"]
+        cli = runpy.run_path(str(directory / f"{kind}_cli.py"))
+    client_class = cli["ConsoleChatClient" if kind == "agent" else "ConsoleTeamChatClient"]
     client = client_class.__new__(client_class)
     client.result_formatter = Mock()
     client.dialog_builder = cli["DialogBuilder"](client.result_formatter)
     client.agent_id, client.user_id, client.session_id = "agent", "alice", "session"
+    client.team_id = "team"
     client.model, client.stream_flag = "gemini-2.5-pro", stream
     client.format_timestamp = lambda: "test"
     client._last_tools_payload, client._last_run_id = [], None
@@ -322,3 +323,72 @@ def test_cli_names_an_unnamed_call_and_an_unknown_outcome(monkeypatch, capsys):
     client.handle_single_response(PAUSED)
 
     assert "unnamed tool (id=call-0): unknown" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("kind", ["agent", "team"])
+@pytest.mark.parametrize("mode", ["json", "sse", "json_commit"])
+@pytest.mark.parametrize("later_action", ["confirm", "skip", "cancel"])
+def test_cli_handles_consecutive_approval_batches(monkeypatch, capsys, kind, mode, later_action):
+    stream = mode != "json"
+    decisions = ["confirm", "confirm", later_action]
+    if later_action != "cancel":
+        decisions.append(later_action)
+    client, select = _client(monkeypatch, decisions, stream, kind=kind)
+    later = {
+        **PAUSED,
+        "tools": [
+            {**PAUSED["tools"][1], "confirmed": True, "result": "Updated"},
+            _pending(2, "update_task", UPDATE),
+            _pending(3, "delete_task", DELETE),
+            COMPLETED,
+        ],
+    }
+    replies = iter([later, COMPLETED_REPLY])
+    submitted = []
+    transport_client = httpx.Client
+
+    def reply(payload):
+        submitted.append(payload)
+        return next(replies)
+
+    def transport(request):
+        if request.url.path.endswith("/commit"):
+            data = reply(json.loads(request.content))
+            if mode == "json_commit":
+                return httpx.Response(200, json=data)
+            return httpx.Response(200, text=_sse(data))
+        return httpx.Response(200, text=_sse(PAUSED))
+
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: transport_client(transport=httpx.MockTransport(transport)))
+    monkeypatch.setattr(
+        requests, "post", lambda url, *, json, timeout: SimpleNamespace(status_code=200, json=lambda: reply(json))
+    )
+    if stream:
+        client.handle_sse_stream("Update tasks")
+    else:
+        client.handle_single_response(PAUSED)
+
+    assert select.call_count == len(decisions)
+    assert len(submitted) == (2 if later_action == "confirm" else 1)
+    assert [t["tool_call_id"] for t in submitted[0]["updated_tools"] if t.get("confirmed")] == ["call-0", "call-1"]
+    if later_action == "confirm":
+        assert submitted[1]["run_id"] == "run"
+        assert [t["tool_call_id"] for t in submitted[1]["updated_tools"] if t.get("confirmed")] == [
+            "call-0",
+            "call-2",
+            "call-3",
+        ]
+        assert client._last_run_id is None
+        assert client._last_tools_payload == []
+        assert "Updated." in capsys.readouterr().out
+    else:
+        assert client._last_run_id == "run"
+        assert client._last_tools_payload == later["tools"]
+        if kind == "team":
+            return  # The team CLI does not expose a /commit command.
+        select.side_effect = [SimpleNamespace(execute=lambda: "confirm") for _ in range(2)]
+        client.handle_command("/commit")
+        assert len(submitted) == 2
+        assert [t["tool_call_id"] for t in submitted[1]["updated_tools"]] == ["call-0", "call-2", "call-3", "done"]
+        assert client._last_tools_payload == []
+        assert client._last_run_id is None

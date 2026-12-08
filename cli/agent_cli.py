@@ -1290,10 +1290,10 @@ class ConsoleChatClient:
 
                     print(f"\n\n[{self.format_timestamp()}] [commit SSE stream ended - {event_count} events]")
 
-                    # After stream ends, check the last tool from the last event for confirmation (chain commits)
+                    # Offer the entire new batch when the resumed run pauses again.
                     if last_event_tools:
                         accumulated_data = {
-                            "tools": [last_event_tools[-1]],  # Only the last tool from last event
+                            "tools": last_event_tools,
                             "status": last_event_status,
                             "run_id": last_event_run_id,
                         }
