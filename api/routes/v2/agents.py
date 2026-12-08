@@ -1161,12 +1161,27 @@ async def chat_with_agent_v2(
         # toolkit holds a connection that isn't safe to reuse across requests. Non-MCP
         # agents fall through to the cached path below, unchanged.
         try:
-            from api.services.toolbox_auth import resolve_delegated_user_id
+            resolved_config = _with_registered_mcp_servers(db, agent_id, agent_config)
+            if resolved_config and resolved_config.worker_config and resolved_config.worker_config.mcp_servers:
+                from api.services.toolbox_auth import mint_user_jwt, resolve_delegated_user_id
 
-            mcp_toolkits = build_mcp_toolkits(
-                _with_registered_mcp_servers(db, agent_id, agent_config),
-                resolve_user_id=lambda: resolve_delegated_user_id(api_key, body.user_id),
-            )
+                updated_servers = []
+                for srv in resolved_config.worker_config.mcp_servers:
+                    raw_headers = dict(getattr(srv, "headers", None) or {})
+                    auth_mode = getattr(srv, "auth_mode", None) or raw_headers.pop("X-HiveGate-Auth", None)
+                    if auth_mode in ("delegated-jwt", "delegated_jwt"):
+                        authorized_uid = resolve_delegated_user_id(api_key, body.user_id)
+                        raw_headers["Authorization"] = f"Bearer {mint_user_jwt(authorized_uid)}"
+                        srv = srv.model_copy(update={"headers": raw_headers})
+                    updated_servers.append(srv)
+                resolved_config = resolved_config.model_copy(
+                    update={
+                        "worker_config": resolved_config.worker_config.model_copy(
+                            update={"mcp_servers": updated_servers}
+                        )
+                    }
+                )
+            mcp_toolkits = build_mcp_toolkits(resolved_config)
         except PermissionError as exc:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
         except ValueError as exc:
