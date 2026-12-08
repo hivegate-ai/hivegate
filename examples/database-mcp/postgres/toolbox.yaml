@@ -1,0 +1,141 @@
+authServices:
+  hivegate-oidc:
+    kind: authService
+    type: generic
+    mcpEnabled: true
+    authorizationServer: ${HIVEGATE_OIDC_ISSUER:-http://hivegate:8000}
+    audience: ${TOOLBOX_JWT_AUDIENCE:-mcp-toolbox}
+
+sources:
+  pg-app-db:
+    kind: postgres
+    host: ${PG_HOST:-postgres}
+    port: ${PG_PORT:-5432}
+    database: ${PG_DATABASE:-appdb}
+    user: ${PG_USER:-hivegate_ro}
+    password: ${PG_PASSWORD:-hivegate_ro_password}
+    readOnly: true
+
+tools:
+  get_my_customers:
+    kind: postgres-sql
+    source: pg-app-db
+    description: "List customers owned by the authenticated user."
+    authRequired:
+      - hivegate-oidc
+    parameters:
+      - name: owner_id
+        type: string
+        description: "Authenticated user ID."
+        authServices:
+          - name: hivegate-oidc
+            field: sub
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 20
+      - name: offset
+        type: integer
+        description: "Pagination offset."
+        default: 0
+    statement: |
+      SELECT id, name, email, created_at
+      FROM customers
+      WHERE owner_id = $1
+      ORDER BY created_at DESC, id DESC
+      LIMIT $2 OFFSET $3;
+    annotations:
+      readOnlyHint: true
+
+  get_customer_by_id:
+    kind: postgres-sql
+    source: pg-app-db
+    description: "Get a single customer by ID if owned by the authenticated user."
+    authRequired:
+      - hivegate-oidc
+    parameters:
+      - name: owner_id
+        type: string
+        description: "Authenticated user ID."
+        authServices:
+          - name: hivegate-oidc
+            field: sub
+      - name: customer_id
+        type: integer
+        description: "Customer ID to look up."
+    statement: |
+      SELECT id, name, email, created_at
+      FROM customers
+      WHERE owner_id = $1 AND id = $2;
+    annotations:
+      readOnlyHint: true
+
+  search_my_orders:
+    kind: postgres-sql
+    source: pg-app-db
+    description: "Search orders owned by the authenticated user by status."
+    authRequired:
+      - hivegate-oidc
+    parameters:
+      - name: owner_id
+        type: string
+        description: "Authenticated user ID."
+        authServices:
+          - name: hivegate-oidc
+            field: sub
+      - name: status
+        type: string
+        description: "Order status filter (e.g. paid, pending, shipped)."
+      - name: limit
+        type: integer
+        description: "Maximum number of rows to return."
+        default: 20
+    statement: |
+      SELECT o.id, o.customer_id, c.name AS customer_name, o.amount, o.status, o.created_at
+      FROM orders o
+      JOIN customers c ON c.id = o.customer_id
+      WHERE o.owner_id = $1 AND o.status = $2
+      ORDER BY o.created_at DESC, o.id DESC
+      LIMIT $3;
+    annotations:
+      readOnlyHint: true
+
+  get_order_summary:
+    kind: postgres-sql
+    source: pg-app-db
+    description: "Get total order count and total amount for the authenticated user."
+    authRequired:
+      - hivegate-oidc
+    parameters:
+      - name: owner_id
+        type: string
+        description: "Authenticated user ID."
+        authServices:
+          - name: hivegate-oidc
+            field: sub
+    statement: |
+      SELECT COUNT(*)::int AS order_count, COALESCE(SUM(amount), 0)::float AS total_amount
+      FROM orders
+      WHERE owner_id = $1;
+    annotations:
+      readOnlyHint: true
+
+  get_my_order_count:
+    kind: postgres-sql
+    source: pg-app-db
+    description: "Count orders owned by the authenticated user."
+    authRequired:
+      - hivegate-oidc
+    parameters:
+      - name: owner_id
+        type: string
+        description: "Authenticated user ID."
+        authServices:
+          - name: hivegate-oidc
+            field: sub
+    statement: |
+      SELECT COUNT(*)::int AS order_count
+      FROM orders
+      WHERE owner_id = $1;
+    annotations:
+      readOnlyHint: true

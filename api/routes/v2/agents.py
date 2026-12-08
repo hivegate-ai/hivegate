@@ -1160,7 +1160,13 @@ async def chat_with_agent_v2(
         # inside the live MCP session(s). We bypass the agent cache because the agno MCP
         # toolkit holds a connection that isn't safe to reuse across requests. Non-MCP
         # agents fall through to the cached path below, unchanged.
-        mcp_toolkits = build_mcp_toolkits(_with_registered_mcp_servers(db, agent_id, agent_config))
+        try:
+            mcp_toolkits = build_mcp_toolkits(
+                _with_registered_mcp_servers(db, agent_id, agent_config),
+                user_id=body.user_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
         if mcp_toolkits:
 
             def _build_mcp_agent(connected_toolkits):

@@ -1,0 +1,90 @@
+services:
+  postgres:
+    image: postgres:16.8-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${PG_ADMIN_USER:-postgres}
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-postgres_dev_only}
+      POSTGRES_DB: ${PG_DATABASE:-appdb}
+    volumes:
+      - pg_app_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PG_ADMIN_USER:-postgres} -d ${PG_DATABASE:-appdb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - hivegate-db
+
+  toolbox-postgres:
+    image: us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.24.0
+    profiles: ["postgres"]
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5000:5000"
+    environment:
+      PG_HOST: postgres
+      PG_PORT: 5432
+      PG_DATABASE: ${PG_DATABASE:-appdb}
+      PG_USER: ${PG_USER:-hivegate_ro}
+      PG_PASSWORD: ${PG_PASSWORD:-hivegate_ro_password}
+      HIVEGATE_OIDC_ISSUER: ${HIVEGATE_OIDC_ISSUER:-http://hivegate:8000}
+      TOOLBOX_JWT_AUDIENCE: ${TOOLBOX_JWT_AUDIENCE:-mcp-toolbox}
+    volumes:
+      - ./postgres/toolbox.yaml:/config/tools.yaml:ro
+    command: ["--tools-file=/config/tools.yaml", "--address=0.0.0.0", "--port=5000"]
+    networks:
+      - hivegate-db
+
+  mysql:
+    image: mysql:8.4.4
+    profiles: ["mysql"]
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-mysql_root_dev_only}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-appdb}
+    volumes:
+      - mysql_app_data:/var/lib/mysql
+      - ./mysql/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-p${MYSQL_ROOT_PASSWORD:-mysql_root_dev_only}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    networks:
+      - hivegate-db
+
+  toolbox-mysql:
+    image: us-central1-docker.pkg.dev/database-toolbox/toolbox/toolbox:0.24.0
+    profiles: ["mysql"]
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:5001:5000"
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-appdb}
+      MYSQL_USER: ${MYSQL_USER:-hivegate_ro}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-hivegate_ro_password}
+      HIVEGATE_OIDC_ISSUER: ${HIVEGATE_OIDC_ISSUER:-http://hivegate:8000}
+      TOOLBOX_JWT_AUDIENCE: ${TOOLBOX_JWT_AUDIENCE:-mcp-toolbox}
+    volumes:
+      - ./mysql/toolbox.yaml:/config/tools.yaml:ro
+    command: ["--tools-file=/config/tools.yaml", "--address=0.0.0.0", "--port=5000"]
+    networks:
+      - hivegate-db
+
+networks:
+  hivegate-db:
+
+volumes:
+  pg_app_data:
+  mysql_app_data:
