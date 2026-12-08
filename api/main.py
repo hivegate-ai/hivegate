@@ -193,6 +193,9 @@ def create_app() -> FastAPI:
     app.include_router(health_router)
     app.include_router(admin_router)
     app.include_router(usage_router)
+    from api.routes.well_known import well_known_router
+
+    app.include_router(well_known_router)
 
     logging.info("Loaded routes:")
     for route in app.routes:

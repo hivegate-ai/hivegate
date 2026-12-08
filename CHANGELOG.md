@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- PostgreSQL and MySQL integration via Google MCP Toolbox for Databases (#197):
+  - Delegated RS256 JWT issuer (`api/services/toolbox_auth.py`) and OIDC discovery/JWKS endpoints (`/.well-known/openid-configuration`, `/.well-known/jwks.json`).
+  - Per-request `Authorization: Bearer` injection for MCP servers configured with `X-HiveGate-Auth: delegated-jwt`.
+  - Fail-safe `enforce_mcp_read_only_approval()` in `connect_mcp_toolkits()` requiring human approval for any MCP tool without `readOnlyHint: true`.
+  - Runnable Docker Compose examples for PostgreSQL (with RLS) and MySQL in `examples/database-mcp/`, plus documentation in `docs/database-mcp-toolbox.md`.
+
 ### Upgrading
 - Run `hivegate migrate` (or apply `db/migrations/012_create_mcp_servers_table.sql`) to create
   the `mcp_servers` table. Header values are encrypted with `SECRET_TOKEN_ENC_KEY`, the key user

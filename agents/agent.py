@@ -258,7 +258,12 @@ def get_system_timezone() -> str:
     return "UTC"
 
 
-def build_mcp_toolkits(config: Optional[AgentConfig]) -> list:
+def build_mcp_toolkits(
+    config: Optional[AgentConfig],
+    *,
+    user_id: Optional[str] = None,
+    resolve_user_id: Optional[Callable[[], str]] = None,
+) -> list:
     """Build (unconnected) agno MCPTools from an agent's worker_config.mcp_servers.
 
     Returns [] when no HTTP MCP servers are declared. `agno.tools.mcp` is imported
@@ -297,9 +302,21 @@ def build_mcp_toolkits(config: Optional[AgentConfig]) -> list:
 
     toolkits = []
     for server in http_servers:
+        raw_headers = dict(getattr(server, "headers", None) or {})
+        auth_mode = getattr(server, "auth_mode", None) or raw_headers.pop("X-HiveGate-Auth", None)
+        if auth_mode == "delegated-jwt" or auth_mode == "delegated_jwt":
+            resolved_uid = resolve_user_id() if resolve_user_id is not None else user_id
+            if not resolved_uid or not str(resolved_uid).strip():
+                raise ValueError(
+                    f"Authenticated user_id is required for delegated JWT MCP server '{getattr(server, 'name', 'unknown')}'"
+                )
+            from api.services.toolbox_auth import mint_user_jwt
+
+            raw_headers["Authorization"] = f"Bearer {mint_user_jwt(str(resolved_uid))}"
+
         params = StreamableHTTPClientParams(
             url=server.url,
-            headers=(server.headers or None),
+            headers=(raw_headers or None),
             # Explicit, cold-start-tolerant connect/request timeout (agno defaults to 30s);
             # the target MCP server may be scale-to-zero and need a moment to wake.
             # Seconds as a float: mcp 2 dropped the timedelta form mcp 1 accepted.
@@ -322,6 +339,41 @@ def ensure_mcp_ready(toolkits: list) -> None:
             raise RuntimeError(f"MCP tool server not ready (no tools loaded): {url}")
 
 
+def _is_tool_read_only(func: object, mcp_annotations: object = None) -> bool:
+    """Return True only when the MCP tool explicitly declares readOnlyHint: true."""
+    annotations = mcp_annotations if mcp_annotations is not None else getattr(func, "annotations", None)
+    if annotations is None:
+        return False
+    if isinstance(annotations, dict):
+        return annotations.get("readOnlyHint") is True
+    return getattr(annotations, "readOnlyHint", None) is True
+
+
+def enforce_mcp_read_only_approval(toolkits: list) -> None:
+    """Require human approval for every MCP tool without `readOnlyHint: true`.
+
+    Unknown, missing, or malformed annotations fail safely by requiring confirmation.
+    """
+    for tk in toolkits:
+        functions = getattr(tk, "functions", None) or {}
+        if not isinstance(functions, dict):
+            continue
+        raw_tools = {
+            getattr(t, "name", None): getattr(t, "annotations", None)
+            for t in (getattr(tk, "_tools", None) or [])
+            if getattr(t, "name", None)
+        }
+        req_tools = list(getattr(tk, "requires_confirmation_tools", None) or [])
+        for name, func in functions.items():
+            if not _is_tool_read_only(func, raw_tools.get(name)):
+                if hasattr(func, "requires_confirmation"):
+                    func.requires_confirmation = True
+                if name not in req_tools:
+                    req_tools.append(name)
+        if hasattr(tk, "requires_confirmation_tools"):
+            tk.requires_confirmation_tools = req_tools
+
+
 @asynccontextmanager
 async def connect_mcp_toolkits(toolkits: list) -> AsyncIterator[list]:
     """Connect each MCP toolkit and check it loaded tools; disconnect them all on exit.
@@ -334,6 +386,7 @@ async def connect_mcp_toolkits(toolkits: list) -> AsyncIterator[list]:
         for toolkit in toolkits:
             await stack.enter_async_context(toolkit)
         ensure_mcp_ready(toolkits)
+        enforce_mcp_read_only_approval(toolkits)
         yield toolkits
 
 
