@@ -258,7 +258,12 @@ def get_system_timezone() -> str:
     return "UTC"
 
 
-def build_mcp_toolkits(config: Optional[AgentConfig], *, user_id: Optional[str] = None) -> list:
+def build_mcp_toolkits(
+    config: Optional[AgentConfig],
+    *,
+    user_id: Optional[str] = None,
+    resolve_user_id: Optional[Callable[[], str]] = None,
+) -> list:
     """Build (unconnected) agno MCPTools from an agent's worker_config.mcp_servers.
 
     Returns [] when no HTTP MCP servers are declared. `agno.tools.mcp` is imported
@@ -300,13 +305,14 @@ def build_mcp_toolkits(config: Optional[AgentConfig], *, user_id: Optional[str] 
         raw_headers = dict(getattr(server, "headers", None) or {})
         auth_mode = getattr(server, "auth_mode", None) or raw_headers.pop("X-HiveGate-Auth", None)
         if auth_mode == "delegated-jwt" or auth_mode == "delegated_jwt":
-            if not user_id or not str(user_id).strip():
+            resolved_uid = resolve_user_id() if resolve_user_id is not None else user_id
+            if not resolved_uid or not str(resolved_uid).strip():
                 raise ValueError(
                     f"Authenticated user_id is required for delegated JWT MCP server '{getattr(server, 'name', 'unknown')}'"
                 )
             from api.services.toolbox_auth import mint_user_jwt
 
-            raw_headers["Authorization"] = f"Bearer {mint_user_jwt(str(user_id))}"
+            raw_headers["Authorization"] = f"Bearer {mint_user_jwt(str(resolved_uid))}"
 
         params = StreamableHTTPClientParams(
             url=server.url,
