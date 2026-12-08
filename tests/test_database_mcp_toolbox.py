@@ -16,6 +16,7 @@ from api.services.toolbox_auth import (
     get_jwks,
     get_openid_configuration,
     mint_user_jwt,
+    resolve_delegated_user_id,
     verify_user_jwt,
 )
 
@@ -113,6 +114,36 @@ class TestDelegatedJWTIssuer:
         # Sanity check helper functions directly
         assert get_jwks()["keys"][0]["kid"] == keys[0]["kid"]
         assert get_openid_configuration("http://hivegate:8000")["jwks_uri"] == "http://hivegate:8000/.well-known/jwks.json"
+
+
+class TestAPIKeyIdentityAuthorization:
+    """User-owned API keys cannot impersonate other users; service keys require delegation scope."""
+
+    def test_alice_key_requesting_alice_succeeds(self):
+        alice_key = SimpleNamespace(owner_id="alice", scopes=None)
+        uid = resolve_delegated_user_id(alice_key, "alice")
+        assert uid == "alice"
+        assert verify_user_jwt(mint_user_jwt(uid))["sub"] == "alice"
+
+    def test_alice_key_requesting_bob_rejected(self):
+        alice_key = SimpleNamespace(owner_id="alice", scopes=None)
+        with pytest.raises(PermissionError, match="cannot act as a different user"):
+            resolve_delegated_user_id(alice_key, "bob")
+
+    def test_bob_key_requesting_bob_succeeds(self):
+        bob_key = SimpleNamespace(owner_id="bob", scopes=None)
+        uid = resolve_delegated_user_id(bob_key, "bob")
+        assert uid == "bob"
+        assert verify_user_jwt(mint_user_jwt(uid))["sub"] == "bob"
+
+    def test_service_key_with_delegation_scope_succeeds(self):
+        svc_key = SimpleNamespace(owner_id=None, scopes='["agents:delegate"]')
+        assert resolve_delegated_user_id(svc_key, "alice") == "alice"
+
+    def test_service_key_without_delegation_scope_rejected(self):
+        svc_key = SimpleNamespace(owner_id=None, scopes='["agents:read"]')
+        with pytest.raises(PermissionError, match="not authorized for user delegation"):
+            resolve_delegated_user_id(svc_key, "alice")
 
 
 class TestReadOnlyApprovalEnforcement:

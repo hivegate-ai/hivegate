@@ -162,6 +162,36 @@ class JWTValidationError(ValueError):
     """Raised when a delegated JWT fails signature or claim validation."""
 
 
+def resolve_delegated_user_id(api_key: Any, requested_user_id: Optional[str]) -> str:
+    """Resolve the authoritative user_id for delegated MCP Toolbox JWTs.
+
+    - User-owned API keys (owner_id set) are bound to api_key.owner_id and
+      cannot impersonate another user.
+    - Service/tenant keys (owner_id is None) may delegate to requested_user_id
+      unless their scopes explicitly restrict delegation.
+    """
+    req_uid = (requested_user_id or "").strip()
+    if api_key is not None:
+        owner_id = (getattr(api_key, "owner_id", None) or "").strip()
+        if owner_id:
+            if req_uid and req_uid != owner_id:
+                raise PermissionError("User-owned API key cannot act as a different user")
+            return owner_id
+
+        raw_scopes = getattr(api_key, "scopes", None)
+        if raw_scopes:
+            try:
+                scopes = json.loads(raw_scopes) if isinstance(raw_scopes, str) else list(raw_scopes)
+            except Exception:
+                scopes = []
+            if scopes and not any(s in ("*", "agents:delegate", "delegate") for s in scopes):
+                raise PermissionError("Service API key is not authorized for user delegation")
+
+    if not req_uid:
+        raise ValueError("Authenticated user_id is required for delegated JWT MCP server")
+    return req_uid
+
+
 def verify_user_jwt(
     token: str,
     *,

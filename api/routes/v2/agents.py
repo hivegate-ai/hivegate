@@ -1161,10 +1161,15 @@ async def chat_with_agent_v2(
         # toolkit holds a connection that isn't safe to reuse across requests. Non-MCP
         # agents fall through to the cached path below, unchanged.
         try:
+            from api.services.toolbox_auth import resolve_delegated_user_id
+
+            authorized_user_id = resolve_delegated_user_id(api_key, body.user_id)
             mcp_toolkits = build_mcp_toolkits(
                 _with_registered_mcp_servers(db, agent_id, agent_config),
-                user_id=body.user_id,
+                user_id=authorized_user_id,
             )
+        except PermissionError as exc:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=str(exc))
         if mcp_toolkits:
