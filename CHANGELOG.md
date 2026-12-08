@@ -53,10 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now lists the member's call in `tools`, so a JSON client can decide on it. A team commit that
   leaves the run paused, because a call was left undecided or a member asks for another, answers
   `status: PAUSED` with the pending calls in `tools`, and the run can be committed again. A
-  decision on a call the run isn't waiting on, or with no `tool_call_id`, gets a 422 naming it;
-  nothing runs and the run stays paused. A team commit that fails before the run continues no
-  longer leaves its decisions on the paused run, so a later commit that decides nothing doesn't
-  run an earlier approval (#279)
+  decision (an entry with `confirmed` set) on a call the run isn't waiting on, or with no
+  `tool_call_id`, gets a 422 naming it; nothing runs and the run stays paused. Entries without
+  `confirmed` aren't checked, so the team CLI can send back the whole paused `tools` list. A
+  team commit that fails before the run continues no longer leaves its decisions on the paused
+  run, so a later commit that decides nothing doesn't run an earlier approval (#279)
 - A failed model call on an agent or team commit now answers like a failed chat: HTTP 502 with
   `error_code`, or a final SSE `error` event for a streamed agent commit, without the provider's error text.
   It used to answer 200 with `status: completed`, and a streamed commit passed the provider's raw
