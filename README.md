@@ -429,9 +429,11 @@ HiveGate is built in the open, and these people have contributed to it:
   and made a commit whose model call fails answer like a failed chat, a 502 or an SSE `error` event (#271),
   and made that failure say what became of each call the user decided: ran, failed or declined (#273),
   and made a team commit apply the user's decisions to its member agents' calls, instead of
-  ignoring them and answering `completed` (#280)
+  ignoring them and answering `completed` (#280), and made a team commit check only the entries
+  it decides on, so the team CLI can send back the whole paused list (#284)
 - [@arpitkjaiswal](https://github.com/arpitkjaiswal) — documented the Bright Data toolkit's three
-  settings in the README's Environment Variables table (#147)
+  settings in the README's Environment Variables table (#147), and made the console CLIs prompt
+  for every pending call when a commit pauses again (#283)
 - [@rayulumukku](https://github.com/rayulumukku) — made a chat agent with an MCP server it can't
   use (stdio, sse) fail with a 400 naming the server, instead of answering with no tools (#206)
 - [@visveshkhanna](https://github.com/visveshkhanna) — inventoried all 141 tools of Neon's MCP
