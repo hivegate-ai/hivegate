@@ -113,7 +113,9 @@ class TestDelegatedJWTIssuer:
 
         # Sanity check helper functions directly
         assert get_jwks()["keys"][0]["kid"] == keys[0]["kid"]
-        assert get_openid_configuration("http://hivegate:8000")["jwks_uri"] == "http://hivegate:8000/.well-known/jwks.json"
+        assert (
+            get_openid_configuration("http://hivegate:8000")["jwks_uri"] == "http://hivegate:8000/.well-known/jwks.json"
+        )
 
 
 class TestAPIKeyIdentityAuthorization:
@@ -187,10 +189,13 @@ class TestReadOnlyApprovalEnforcement:
 class TestToolboxExampleConfigs:
     """Validate PostgreSQL and MySQL Toolbox YAML and Docker Compose configurations."""
 
-    @pytest.mark.parametrize("engine,kind,placeholder", [
-        ("postgres", "postgres-sql", "$1"),
-        ("mysql", "mysql-sql", "?"),
-    ])
+    @pytest.mark.parametrize(
+        "engine,kind,placeholder",
+        [
+            ("postgres", "postgres-sql", "$1"),
+            ("mysql", "mysql-sql", "?"),
+        ],
+    )
     def test_toolbox_yaml_has_auth_and_prepared_statements(self, engine: str, kind: str, placeholder: str):
         cfg = yaml.safe_load((EXAMPLES_DIR / engine / "toolbox.yaml").read_text(encoding="utf-8"))
         assert "hivegate-oidc" in cfg["authServices"]
