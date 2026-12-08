@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   agno 3.2.0 or later, which records it (#253)
 
 ### Fixed
+- Agent and team console CLIs prompt for every pending call when a commit pauses again,
+  without repeating the accepted batch. In the agent CLI, skipped or cancelled new batches
+  remain available through `/commit` (#248).
 - A team commit now applies a decision on a member agent's call. It used to apply decisions only
   to the team's own calls, so an approved member call never ran, and the route answered 200
   `completed` while the run was still paused. A non-streaming team run that pauses on a member
