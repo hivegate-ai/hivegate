@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from agno.agent import Agent
+from agno.exceptions import ModelProviderError
 from agno.db.in_memory import InMemoryDb
 from agno.team import Team
 from agno.team.mode import TeamMode
@@ -84,6 +85,20 @@ class _Script:
         model = RefusalAwareClaude(id="claude-sonnet-5-5", api_key="offline-test")
         model.get_async_client = lambda: SimpleNamespace(messages=SimpleNamespace(create=create, stream=stream))
         return model
+
+
+class _FailingScript(_Script):
+    """A _Script whose model call number `fail_at` (from 1) fails with a provider error."""
+
+    def __init__(self, *tool_calls, fail_at):
+        super().__init__(*tool_calls)
+        self.fail_at = fail_at
+
+    def reply(self, **kwargs):
+        if len(self.requests) + 1 == self.fail_at:
+            self.requests.append(kwargs)
+            raise ModelProviderError("provider down", status_code=503)
+        return super().reply(**kwargs)
 
 
 class TeamMemberCommitTest(unittest.TestCase):
@@ -280,6 +295,63 @@ class TeamMemberCommitTest(unittest.TestCase):
         self.assertIn("nope", response.json()["detail"])
         self.assertNotIn("toolu_delegate", response.json()["detail"])
         self.assertEqual(len(self.worker.requests), 1)
+
+    def test_a_failed_commit_lists_an_approved_member_call_that_ran(self):
+        # The leader's model fails after the member's approved call ran (#282).
+        self.script(_FailingScript(DELEGATE, fail_at=2), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "ran"}],
+            response.json()["tools"],
+        )
+        self.assertEqual(self.deleted, [7])
+
+    def test_a_failed_commit_lists_a_declined_member_call(self):
+        self.script(_FailingScript(DELEGATE, fail_at=2), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": False})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "declined"}],
+            response.json()["tools"],
+        )
+
+    def test_a_failed_commit_lists_a_member_call_whose_tool_raised(self):
+        def broken(budget_id: int) -> str:
+            raise RuntimeError("store down")
+
+        self.delete_budget.entrypoint = broken
+        self.script(_FailingScript(DELEGATE, fail_at=2), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "failed"}],
+            response.json()["tools"],
+        )
+
+    def test_a_failed_commit_lists_an_approved_call_of_the_leaders_own_once(self):
+        # The team's own call is in both the run's tools and its requirements.
+        self.leader_tools = [self.delete_budget]
+        self.script(_FailingScript(LEADER_DELETE, fail_at=2), _Script())
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_leader_delete", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_leader_delete", "tool_name": "delete_budget", "outcome": "ran"}],
+            response.json()["tools"],
+        )
+        self.assertEqual(self.deleted, [9])
 
     def test_a_member_pausing_again_is_answered_paused_with_its_new_call(self):
         self.script(_Script(DELEGATE), _Script(DELETE_7, DELETE_8))
