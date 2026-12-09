@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-09
+
 ### Upgrading
 - Run `hivegate migrate` (or apply `db/migrations/012_create_mcp_servers_table.sql`) to create
   the `mcp_servers` table. Header values are encrypted with `SECRET_TOKEN_ENC_KEY`, the key user
@@ -18,6 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `system_prompt` and `tools` on `POST /v2/agents/{agent_id}/chat` now take effect. They used to
   be accepted and ignored, so a client that already sends them will see them apply. An unknown
   toolkit name in `tools` is now a 400 (#88, @visveshkhanna)
+- Sentry tracing needs `sentry-sdk` 3.0.1 or later, which the package now requires: sentry-sdk 3
+  replaced the API the Sentry provider used. A deployment that pins sentry-sdk 2.x has to move
+  to 3 (#278)
 
 ### Changed
 - Declining every call in a paused batch now resumes the run, as declining only some of them
@@ -28,25 +33,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   is true for agents. A client that relied on `cancelled` for a declined batch will now get a
   completed run. Like any commit, a declined one now calls the model, so it is metered. If the
   model call fails, the paused run is dropped (see the commit fix under **Fixed**). A commit that
-  declines every call for a run that is no longer cached still gets the `cancelled` reply (#245)
+  declines every call for a run that is no longer cached still gets the `cancelled` reply (#245,
+  @rajshadow)
 - The agent and team commit routes now accept a decision only from the chat that started the run:
   the same API key (when auth is on), `user_id`, `session_id`, and agent or team id. While the
   run is cached, a commit from any other chat gets a 403 and leaves the run as it was. Before, a
   different API key could commit the run, and a commit for a different user or session could mark
   its calls approved even though it then failed. A client that commits with a different key than
-  it chatted with will now get the 403 (#253)
+  it chatted with will now get the 403 (#253, @rajshadow)
 - An approved call in an agent chat without MCP servers now runs against the provider it was
   planned for. Before, connecting Google and sending another message in the same session could
   send an approved Microsoft write to Google. If the planned provider is no longer connected, the
   commit gets a 409, nothing runs, and the paused run is dropped, so the request has to be sent
   again. The `toolkit` recorded on a native toolkit's calls, also in run events and metrics, is
   now its service name: the integration key, such as `google_tasks`, when it is connected. Needs
-  agno 3.2.0 or later, which records it (#253)
+  agno 3.2.0 or later, which records it (#253, @rajshadow)
 
 ### Fixed
+- Reconnecting an integration takes effect at once. The token store replaced the grant, but a
+  warm cache could keep handing out the old access token. A refused token refresh now reports
+  the status without the provider's response (#229, @rajshadow)
+- The console CLI no longer crashes with `ResponseNotRead` when a streaming request gets a
+  non-200 reply; it prints the gateway's error (#260, @InesZenkri)
+- The console CLI's `/commit` no longer resends a batch that was already committed (#247,
+  @InesZenkri)
 - Agent and team console CLIs prompt for every pending call when a commit pauses again,
   without repeating the accepted batch. In the agent CLI, skipped or cancelled new batches
-  remain available through `/commit` (#248).
+  remain available through `/commit` (#248, @arpitkjaiswal)
 - A team commit now applies a decision on a member agent's call. It used to apply decisions only
   to the team's own calls, so an approved member call never ran, and the route answered 200
   `completed` while the run was still paused. A non-streaming team run that pauses on a member
@@ -57,13 +70,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tool_call_id`, gets a 422 naming it; nothing runs and the run stays paused. Entries without
   `confirmed` aren't checked, so the team CLI can send back the whole paused `tools` list. A
   team commit that fails before the run continues no longer leaves its decisions on the paused
-  run, so a later commit that decides nothing doesn't run an earlier approval (#279)
+  run, so a later commit that decides nothing doesn't run an earlier approval (#279, @rajshadow)
 - A failed model call on an agent or team commit now answers like a failed chat: HTTP 502 with
   `error_code`, or a final SSE `error` event for a streamed agent commit, without the provider's error text.
   It used to answer 200 with `status: completed`, and a streamed commit passed the provider's raw
   error on as an ordinary event. The paused run is dropped, not kept for a retry: agno runs the
   approved calls before it calls the model, so they may already have run. Check before sending
-  the request again (#265)
+  the request again (#265, @rajshadow)
 - Leaving `SERVICE_PROMPTS` unset no longer fills the log with `PromptsServiceClient not properly
   configured` errors, several per request. It is optional, so the gateway now logs one INFO line
   at startup saying the prompts service is disabled, and the per-call message is DEBUG. A set
@@ -71,14 +84,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#137)
 - The console CLI now prints the gateway's reply to a streaming commit that comes back as JSON.
   The gateway does that when every call is declined for a run that is no longer cached, and the
-  CLI used to print nothing (#246)
+  CLI used to print nothing (#246, @rajshadow)
 - The console CLI (`cli/agent_cli.py`) now asks for approval on every call the gateway marks
   `requires_confirmation`, instead of only the tools in its own hardcoded list, so Tasks writes
   get a prompt. `run_claude_code` and `run_managed_agent` were never in that list, and their runs
   used to sit paused with no prompt; they now get the generic approval dialog too. The generic
   editor keeps object arguments (nested values and `null`s) by editing them as JSON, a paused
   batch is submitted once instead of being prompted again after every commit, and in streaming
-  mode every pending call in the batch is prompted, not only the last one (#196)
+  mode every pending call in the batch is prompted, not only the last one (#196, @rajshadow)
 - Chat agents now get agno's generated system prompt after their stored prompt: the current
   date and time in the agent's timezone, the list of attached skills, memory guidance, toolkit
   and knowledge-search instructions, and the markdown instruction. The stored prompt used to be
@@ -92,18 +105,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   of failing when chat connects
 
 ### Added
+- Tasks toolkit: Google Tasks and Microsoft To Do. It lists task lists and tasks, and creates,
+  updates, completes and deletes tasks. A chat agent gets it when its prompt's `available_tools:`
+  tag includes `tasks`, using the user's Google Tasks connection, else their Microsoft To Do
+  one; with neither connected, its tools answer "Connect a Tasks account." Creating, updating,
+  completing and deleting a task always need the user's approval, and `/toolkit/run` refuses
+  Tasks with a 403, so approval can't be skipped. The integration keys are `google_tasks` and
+  `microsoft_todo`; `TOKEN_API.md` lists their scopes (#190, @rajshadow)
 - The console CLI's generic confirmation dialog has a **Decline** choice, with an optional
   reason. It commits the call with `confirmed: false` and the reason as `confirmation_note`, so
   a paused run that is still cached resumes and the model replies to the refusal. A batch in
   which every call is declined is now committed. Skip still leaves a call undecided, and a batch
-  with only skipped calls is not committed (#245)
+  with only skipped calls is not committed (#245, @rajshadow)
 - When the model call fails on an agent commit, the 502 and the SSE `error` event now say what
   became of each call the user decided: `tools` lists `tool_call_id`, `tool_name` and `outcome`,
   which is `ran`, `failed` (it raised or returned an error card) or `declined`. Undecided calls
   are left out; team commits and chat errors are unchanged. A provider error that agno raises
   on a JSON agent commit, rather than returning a failed run, now gets the same 502 instead of a
   500, and the paused run is dropped. The console CLI prints the list, so the user can tell
-  whether an approved action already happened before asking again (#265)
+  whether an approved action already happened before asking again (#265, @rajshadow)
 - MCP server registry: `/v2/mcp-servers` registers an HTTP MCP server once (id, URL, transport,
   optional static headers). Header values are encrypted at rest and responses list only their
   names (#91)
@@ -141,6 +161,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not fail; `tests/test_knowledge_service.py` covers what it meant to. `test_reproduce_issue.py`
   needed a live server; the race it reproduced is now a unit test of the duplicate-key retry in
   `create_user_token`
+
+### Contributors
+- Thanks to @visveshkhanna for the Neon tool inventory (#204) and the Gamma and Zite OAuth spikes
+  (#202, #203), and to everyone named above.
 
 ## [0.4.1] - 2026-11-15
 
@@ -307,7 +331,8 @@ Initial open source release.
 - Input validation with Pydantic models
 - SQL injection prevention via SQLAlchemy ORM
 
-[Unreleased]: https://github.com/hivegate-ai/hivegate/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/hivegate-ai/hivegate/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hivegate-ai/hivegate/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/hivegate-ai/hivegate/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hivegate-ai/hivegate/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/hivegate-ai/hivegate/compare/v0.3.0...v0.3.1
