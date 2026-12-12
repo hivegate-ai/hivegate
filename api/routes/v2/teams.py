@@ -28,7 +28,7 @@ from agents.hitl import CachedRun, ChatContext, requirements_for
 from agents.model_resolver import resolve_model_id
 from agents.v2_selector import get_agent
 from api.provider_errors import error_payload, failed_run_response, run_error_event
-from api.routes.v2.agents import TenantProfile, UserProfile, _log_safe
+from api.routes.v2.agents import TenantProfile, UserProfile, _log_safe, call_outcomes
 from api.services import usage as usage_service
 from api.services.access_token import fetch_access_token
 from api.services.auth import get_api_key
@@ -999,6 +999,19 @@ async def create_team_run_v2(
         return team_response
 
 
+def _team_call_outcomes(decided: List[Any], response: Any = None) -> List[Dict[str, Any]]:
+    """What became of each decided call of a failed team commit, in the agent commit's shape.
+
+    agno runs the calls on its own copies, so the outcomes are read from the continued run: the
+    team's own calls in its `tools`, a member's in that member's response. A call it doesn't hold
+    (no continued run, when agno raised) is listed from the decision, as an agent commit lists an
+    approved call with no result.
+    """
+    runs = [response, *(getattr(response, "member_responses", None) or [])] if response is not None else []
+    ran = {getattr(call, "tool_call_id", None): call for run in runs for call in getattr(run, "tools", None) or []}
+    return call_outcomes([ran.get(call.tool_call_id, call) for call in decided])
+
+
 @v2_teams_router.post("/{team_id}/runs/commit", status_code=status.HTTP_200_OK)
 async def commit_team_run_v2(
     team_id: str,
@@ -1093,6 +1106,15 @@ async def commit_team_run_v2(
                         if key in UPDATABLE_FIELDS and hasattr(original_tool, key):
                             setattr(original_tool, key, value)
 
+        # The decided calls, the team's own and its members', once each.
+        decided = list(
+            {
+                call.tool_call_id: call
+                for call in tools + [req.tool_execution for req in requirements]
+                if getattr(call, "confirmed", None) is not None
+            }.values()
+        )
+
         # Recreate the team to continue execution
         db_team = get_team_info(db, team_id)
         if not db_team:
@@ -1141,6 +1163,16 @@ async def commit_team_run_v2(
                 requirements=requirements_for(SimpleNamespace(requirements=requirements), tools),
                 stream=False,
             )
+        except (ModelAuthenticationError, ModelProviderError) as e:
+            # A thrown provider error answers like a returned ERROR run, and drops the run the same way.
+            collector.fail(f"{type(e).__name__}: {e}")
+            await record_usage(collector)
+            with _team_run_cache_lock:
+                _team_run_cache.pop(body.run_id, None)
+            return JSONResponse(
+                {**error_payload(usage_service.model_of(team)[0], e), "tools": _team_call_outcomes(decided)},
+                status_code=502,
+            )
         except Exception as e:
             collector.fail(f"{type(e).__name__}: {e}")
             await record_usage(collector)
@@ -1157,7 +1189,9 @@ async def commit_team_run_v2(
             if body.run_id in _team_run_cache:
                 del _team_run_cache[body.run_id]
 
-        failure_response = failed_run_response(response, usage_service.model_of(team)[0])
+        failure_response = failed_run_response(
+            response, usage_service.model_of(team)[0], _team_call_outcomes(decided, response)
+        )
         if failure_response is not None:
             return failure_response
 

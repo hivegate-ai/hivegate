@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- When the model call fails on a team commit, the 502 now says what became of each decided
+  call, the team's own and its member agents', as on an agent commit: `tools` lists
+  `tool_call_id`, `tool_name` and `outcome` (`ran`, `failed` or `declined`). A provider error
+  that agno raises on a team commit now gets that 502 instead of a 500, and the paused run is
+  dropped; with no continued run to read, an approved call is listed as `ran` (#282)
+
 ## [0.5.0] - 2026-12-09
 
 ### Upgrading

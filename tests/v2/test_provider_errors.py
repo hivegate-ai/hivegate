@@ -596,6 +596,41 @@ def test_thrown_provider_error_on_commit_reports_each_decided_call(commit, error
     assert commit.recorded[0].status == "error"
 
 
+@pytest.mark.parametrize("commit", ["team"], indirect=True)
+def test_failed_team_commit_reports_what_became_of_the_teams_own_calls(commit):
+    # agno runs a team's own calls on the continued run's copies, so the outcomes are read from there.
+    result = commit.output(run_id="paused", status=RunStatus.error, content=RAW_ERROR, tools=decided_calls())
+    # The cached calls carry the decisions only; the results are on the continued run.
+    cached = [
+        ToolExecution(tool_call_id=call.tool_call_id, tool_name="update_task", confirmed=call.confirmed)
+        for call in decided_calls()
+    ]
+    response = commit.post(Resumer(result=result), tools=cached)
+    assert response.status_code == 502, response.text
+    assert response.json()["tools"] == OUTCOMES
+
+
+@pytest.mark.parametrize("commit", ["team"], indirect=True)
+@pytest.mark.parametrize("error_class", [ModelProviderError, ModelAuthenticationError])
+def test_thrown_provider_error_on_team_commit_reports_each_decided_call(commit, error_class):
+    # No continued run to read: approved calls are listed as `ran`, as on an agent commit.
+    runner = Resumer(exception=error_class(RAW_ERROR, status_code=401))
+    cached = [
+        ToolExecution(tool_call_id=call.tool_call_id, tool_name="update_task", confirmed=call.confirmed)
+        for call in decided_calls()
+    ]
+    response = commit.post(runner, tools=cached)
+    assert_safe_error(response)
+    assert response.json()["tools"] == [
+        {"tool_call_id": "ran", "tool_name": "update_task", "outcome": "ran"},
+        {"tool_call_id": "raised", "tool_name": "update_task", "outcome": "ran"},
+        {"tool_call_id": "card", "tool_name": "update_task", "outcome": "ran"},
+        {"tool_call_id": "declined", "tool_name": "update_task", "outcome": "declined"},
+    ]
+    assert "paused" not in commit.cache
+    assert commit.recorded[0].status == "error"
+
+
 def test_failed_chat_reports_no_calls(route):
     # Outcomes belong to a commit: a chat's failed run made no decided calls.
     result = route.output(run_id="r1", status=RunStatus.error, content=RAW_ERROR)

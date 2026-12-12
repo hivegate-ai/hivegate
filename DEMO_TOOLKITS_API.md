@@ -327,7 +327,7 @@ The run resumes as with any other commit, even when every call is declined. A de
 }
 ```
 
-**Response (Model Error)**: On the gateway's agent and team commit routes, if the model call that follows the decisions fails, the commit answers like a failed chat: a 502 with `error_code`, or a final SSE `error` event when an agent commit streams. The paused run is dropped. Approved calls run before the model is called, so they may already have run. On an agent commit, `tools` says what became of each decided call: `ran`, `failed` (it raised or returned an error card) or `declined`. Check it before sending the request again:
+**Response (Model Error)**: On the gateway's agent and team commit routes, if the model call that follows the decisions fails, the commit answers like a failed chat: a 502 with `error_code`, or a final SSE `error` event when an agent commit streams. The paused run is dropped. Approved calls run before the model is called, so they may already have run. `tools` says what became of each decided call, a team member agent's included: `ran`, `failed` (it raised or returned an error card) or `declined`. Check it before sending the request again:
 ```json
 {
   "status": "error",
