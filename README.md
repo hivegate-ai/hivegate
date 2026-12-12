@@ -430,7 +430,8 @@ HiveGate is built in the open, and these people have contributed to it:
   and made that failure say what became of each call the user decided: ran, failed or declined (#273),
   and made a team commit apply the user's decisions to its member agents' calls, instead of
   ignoring them and answering `completed` (#280), and made a team commit check only the entries
-  it decides on, so the team CLI can send back the whole paused list (#284)
+  it decides on, so the team CLI can send back the whole paused list (#284), and made a failed
+  team commit say what became of each decided call, its member agents' included (#299)
 - [@arpitkjaiswal](https://github.com/arpitkjaiswal) — documented the Bright Data toolkit's three
   settings in the README's Environment Variables table (#147), and made the console CLIs prompt
   for every pending call when a commit pauses again (#283)
