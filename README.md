@@ -447,6 +447,8 @@ HiveGate is built in the open, and these people have contributed to it:
   error reply (`[error] 410: ...`) instead of crashing with `ResponseNotRead` (#262), and made the
   CLI's `/commit` say there is nothing to commit instead of resending a batch the gateway already
   accepted (#267)
+- [@Vancir](https://github.com/Vancir) — found and reported that a worker's
+  `run_claude_code_streaming` tool ran without waiting for approval, unlike `run_claude_code` (#298)
 
 There are [good first issues](https://github.com/hivegate-ai/hivegate/labels/good%20first%20issue)
 open now, each small and self-contained. Comment on one and it's yours.
