@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-14
+
 ### Fixed
 - A worker's `run_claude_code_streaming` tool now waits for approval, like `run_claude_code`.
   It starts the same Claude Code CLI with the same prompt and workspace, but was not on the
@@ -19,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call, the team's own and its member agents', as on an agent commit: `tools` lists
   `tool_call_id`, `tool_name` and `outcome` (`ran`, `failed` or `declined`). A provider error
   that agno raises on a team commit now gets that 502 instead of a 500, and the paused run is
-  dropped; with no continued run to read, an approved call is listed as `ran` (#282)
+  dropped; with no continued run to read, an approved call is listed as `ran` (#282, @rajshadow)
 
 ## [0.5.0] - 2026-12-09
 
@@ -345,7 +347,8 @@ Initial open source release.
 - Input validation with Pydantic models
 - SQL injection prevention via SQLAlchemy ORM
 
-[Unreleased]: https://github.com/hivegate-ai/hivegate/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hivegate-ai/hivegate/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/hivegate-ai/hivegate/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/hivegate-ai/hivegate/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/hivegate-ai/hivegate/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/hivegate-ai/hivegate/compare/v0.3.1...v0.4.0
