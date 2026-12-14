@@ -95,7 +95,8 @@ class OTLPTracingProvider(TracingProvider):
             logger.error(f"OpenTelemetry packages not installed: {e}")
             raise ImportError(
                 "OpenTelemetry packages required. Install with: "
-                "pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp"
+                "pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp "
+                "opentelemetry-instrumentation-logging"
             )
         except Exception as e:
             logger.error(f"Failed to initialize OTLP tracing: {e}")
@@ -220,11 +221,12 @@ class OTLPLoggingProvider(LoggingProvider):
 
         try:
             from opentelemetry._logs import set_logger_provider
-            from opentelemetry.exporter.otlp.proto.grpc._log_exporter import (
+            from opentelemetry.exporter.otlp.proto.grpc.log_exporter import (
                 OTLPLogExporter,
             )
-            from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-            from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+            from opentelemetry.instrumentation.logging.handler import LoggingHandler
+            from opentelemetry.sdk.logs import LoggerProvider
+            from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
             from opentelemetry.sdk.resources import SERVICE_NAME, SERVICE_VERSION, Resource
 
             # Create resource
@@ -267,7 +269,8 @@ class OTLPLoggingProvider(LoggingProvider):
             logger.error(f"OpenTelemetry logging packages not installed: {e}")
             raise ImportError(
                 "OpenTelemetry logging packages required. Install with: "
-                "pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp"
+                "pip install opentelemetry-api opentelemetry-sdk opentelemetry-exporter-otlp "
+                "opentelemetry-instrumentation-logging"
             )
         except Exception as e:
             logger.error(f"Failed to initialize OTLP logging: {e}")

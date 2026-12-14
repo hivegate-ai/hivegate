@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Upgraded 52 dependencies, agno 3.2.1 → 3.3.2 and OpenTelemetry 1.45 → 1.46 among them.
+  OpenTelemetry 1.46 moved its logging handler out of the SDK, so OTLP log export now needs
+  `opentelemetry-instrumentation-logging`, which is installed with HiveGate (#304)
+
 ## [0.5.1] - 2026-12-14
 
 ### Fixed
