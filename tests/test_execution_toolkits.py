@@ -24,6 +24,14 @@ class TestClaudeCodeToolkit(unittest.TestCase):
         assert self.toolkit.execution_target_type == "local"
         assert "run_claude_code" in self.toolkit.requires_confirmation_tools
 
+    def test_every_tool_needs_approval(self) -> None:
+        # Every tool starts the Claude Code CLI, so none may run without approval (#298).
+        # Checked on the functions agno builds, so a tool added later fails here until it is gated.
+        functions = {**self.toolkit.functions, **self.toolkit.async_functions}
+        assert set(functions) >= {"run_claude_code", "run_claude_code_streaming"}
+        ungated = sorted(name for name, function in functions.items() if not function.requires_confirmation)
+        assert ungated == []
+
     def test_build_cli_command(self) -> None:
         import tempfile
 

@@ -32,7 +32,8 @@ class ClaudeCodeToolkit(Toolkit):
         self.remote_host = remote_host
         self.remote_api_url = remote_api_url
         self._plugin_generator = PluginConfigGenerator()
-        self.requires_confirmation_tools = ["run_claude_code"]
+        # Both tools start the Claude Code CLI, so both wait for a person to approve the call.
+        self.requires_confirmation_tools = ["run_claude_code", "run_claude_code_streaming"]
         self.register(self.run_claude_code)
         self.register(self.run_claude_code_streaming)
 

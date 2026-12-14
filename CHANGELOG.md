@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A worker's `run_claude_code_streaming` tool now waits for approval, like `run_claude_code`.
+  It starts the same Claude Code CLI with the same prompt and workspace, but was not on the
+  toolkit's approval list, so a worker model steered by text it read could run Claude Code
+  without anyone being asked. Every tool of the Claude Code toolkit now needs approval.
+  Reported by @Vancir (#298)
+
 ### Added
 - When the model call fails on a team commit, the 502 now says what became of each decided
   call, the team's own and its member agents', as on an agent commit: `tools` lists
