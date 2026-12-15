@@ -50,10 +50,11 @@ dependencies = [
   "Pillow>=13.0.0",
   "prompt-toolkit>=3.0.43",
   # Observability - OpenTelemetry (CNCF standard)
-  "opentelemetry-api>=1.45.1",
-  "opentelemetry-sdk>=1.45.1",
-  "opentelemetry-exporter-otlp>=1.45.1",
+  "opentelemetry-api>=1.46.1",
+  "opentelemetry-sdk>=1.46.1",
+  "opentelemetry-exporter-otlp>=1.46.1",
   "opentelemetry-instrumentation-fastapi>=0.62b0",
+  "opentelemetry-instrumentation-logging>=0.67b1",
   "opentelemetry-instrumentation-httpx>=0.62b0",
   "opentelemetry-instrumentation-sqlalchemy>=0.62b0",
   # Observability - Sentry (backward compatibility)
