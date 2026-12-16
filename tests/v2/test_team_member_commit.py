@@ -296,6 +296,58 @@ class TeamMemberCommitTest(unittest.TestCase):
         self.assertNotIn("toolu_delegate", response.json()["detail"])
         self.assertEqual(len(self.worker.requests), 1)
 
+    def test_an_approved_member_tool_that_returns_nothing_completes(self):
+        @agno_tool(requires_confirmation=True)
+        def delete_budget(budget_id: int) -> None:
+            """Delete a budget."""
+            self.deleted.append(budget_id)
+
+        self.delete_budget = delete_budget
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+
+        response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "completed")
+        self.assertEqual(self.deleted, [7])
+
+    def test_a_member_continue_that_raises_fails_the_commit(self):
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+        error = RuntimeError("member store down")
+        with (
+            patch.object(Agent, "acontinue_run", side_effect=error),
+            patch.object(Agent, "continue_run", side_effect=error),
+        ):
+            response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(response.json()["status"], "error")
+        self.assertEqual(response.json()["error_code"], "member_continue_error")
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "failed"}],
+            response.json()["tools"],
+        )
+        self.assertEqual(self.deleted, [])
+
+    def test_a_member_call_returned_without_its_decision_still_lists_the_failed_approval(self):
+        from agno.models.response import ToolExecution
+
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+        call = ToolExecution(tool_call_id="toolu_delete_7", tool_name="delete_budget")
+        member = SimpleNamespace(tools=[call])
+        run = SimpleNamespace(status="completed", tools=[], member_responses=[member], content="")
+        with patch.object(Team, "acontinue_run", new_callable=AsyncMock, return_value=run):
+            response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "failed"}],
+            response.json()["tools"],
+        )
+
     def test_a_failed_commit_lists_an_approved_member_call_that_ran(self):
         # The leader's model fails after the member's approved call ran (#282).
         self.script(_FailingScript(DELEGATE, fail_at=2), _Script(DELETE_7))
