@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenTelemetry 1.46 moved its logging handler out of the SDK, so OTLP log export now needs
   `opentelemetry-instrumentation-logging`, which is installed with HiveGate (#304)
 
+### Fixed
+- Team commits now return a 502 with per-call outcomes if an approved member call has no
+  result and the team did not pause again. Previously the API reported completion (#301).
+
 ## [0.5.1] - 2026-12-14
 
 ### Fixed

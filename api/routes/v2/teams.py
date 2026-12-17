@@ -1009,7 +1009,13 @@ def _team_call_outcomes(decided: List[Any], response: Any = None) -> List[Dict[s
     """
     runs = [response, *(getattr(response, "member_responses", None) or [])] if response is not None else []
     ran = {getattr(call, "tool_call_id", None): call for run in runs for call in getattr(run, "tools", None) or []}
-    return call_outcomes([ran.get(call.tool_call_id, call) for call in decided])
+    # The returned copy holds the result but may still lack the user's decision.
+    calls = []
+    for decision in decided:
+        call = copy.copy(ran.get(decision.tool_call_id, decision))
+        call.confirmed = decision.confirmed
+        calls.append(call)
+    return call_outcomes(calls)
 
 
 @v2_teams_router.post("/{team_id}/runs/commit", status_code=status.HTTP_200_OK)
@@ -1189,9 +1195,8 @@ async def commit_team_run_v2(
             if body.run_id in _team_run_cache:
                 del _team_run_cache[body.run_id]
 
-        failure_response = failed_run_response(
-            response, usage_service.model_of(team)[0], _team_call_outcomes(decided, response)
-        )
+        outcomes = _team_call_outcomes(decided, response)
+        failure_response = failed_run_response(response, usage_service.model_of(team)[0], outcomes)
         if failure_response is not None:
             return failure_response
 
@@ -1211,6 +1216,34 @@ async def commit_team_run_v2(
                 status=RunStatus.paused,  # type: ignore[arg-type]
                 run_id=body.run_id,
                 tools=tools_dict,
+            )
+
+        # Agno can return a completed team run when a member's continue raised.
+        # Member calls live in requirements, absent from the team's own tools.
+        team_ids = {tool.tool_call_id for tool in tools}
+        missing = {
+            call.tool_call_id
+            for call in decided
+            if call.confirmed and call.tool_call_id in pending_ids and call.tool_call_id not in team_ids
+        }
+        for member in getattr(response, "member_responses", None) or []:
+            for call in getattr(member, "tools", None) or []:
+                if getattr(call, "result", None) is not None:
+                    missing.discard(getattr(call, "tool_call_id", None))
+        if missing:
+            for outcome in outcomes:
+                if outcome["tool_call_id"] in missing:
+                    outcome["outcome"] = "failed"
+            detail = "A team member returned no result for an approved tool call."
+            return JSONResponse(
+                {
+                    "status": "error",
+                    "error": detail,
+                    "detail": detail,
+                    "error_code": "member_continue_error",
+                    "tools": outcomes,
+                },
+                status_code=502,
             )
 
         return TeamRunResponse(
