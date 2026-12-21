@@ -80,7 +80,7 @@ opentelemetry-exporter-otlp-common==0.67b1
 opentelemetry-exporter-otlp-proto-common==1.46.1
 opentelemetry-exporter-otlp-proto-grpc==1.46.1
 opentelemetry-exporter-otlp-proto-http==1.46.1
-opentelemetry-instrumentation==0.67b1
+opentelemetry-instrumentation==0.67b2
 opentelemetry-instrumentation-asgi==0.67b1
 opentelemetry-instrumentation-fastapi==0.67b1
 opentelemetry-instrumentation-httpx==0.67b1
