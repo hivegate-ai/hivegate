@@ -89,7 +89,7 @@ opentelemetry-instrumentation-sqlalchemy==0.67b1
 opentelemetry-proto==1.46.1
 opentelemetry-sdk==1.46.1
 opentelemetry-semantic-conventions==0.67b1
-opentelemetry-util-http==0.67b1
+opentelemetry-util-http==0.67b2
 packaging==26.4
 pathable==0.6.0
 pgvector==0.5.1
