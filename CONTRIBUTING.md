@@ -9,6 +9,7 @@ Thank you for your interest in contributing to HiveGate! This document provides 
 - [Development Setup](#development-setup)
 - [Making Changes](#making-changes)
 - [Pull Request Process](#pull-request-process)
+- [How You Get Credited](#how-you-get-credited)
 - [Code Style](#code-style)
 - [Testing](#testing)
 - [Commit Messages](#commit-messages)
@@ -104,6 +105,17 @@ docker compose up -d
 - [ ] Documentation updated if needed
 - [ ] All CI checks pass
 - [ ] Commit messages follow conventional format
+
+## How You Get Credited
+
+Every contribution is credited by name, whatever its size:
+
+- **README**: you're added to the [Contributors](README.md#contributors) list, with your avatar, what you did and a link to the PR or issue. Later contributions are added to your entry.
+- **Changelog**: changes that go in the [changelog](CHANGELOG.md) carry your GitHub handle.
+
+It doesn't have to be merged code. Docs, tests, research, a bug report that leads to a fix, and an idea that is picked up in a later PR all count.
+
+If your name is missing or something is wrong, open an issue or say so on your PR and it will be fixed.
 
 ## Code Style
 
