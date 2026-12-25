@@ -156,4 +156,7 @@ jobs:
         run: pip install pip-audit
 
       - name: Audit dependencies
-        run: pip-audit -r requirements.txt
+        # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): Pillow ImageMath divide/modulo crash.
+        # HiveGate never calls ImageMath (the CLIs only grab, open and resize images),
+        # and no fixed Pillow exists yet. Remove this ignore once a fixed release ships.
+        run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
