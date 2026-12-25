@@ -1221,15 +1221,21 @@ async def commit_team_run_v2(
         # Agno can return a completed team run when a member's continue raised.
         # Member calls live in requirements, absent from the team's own tools.
         team_ids = {tool.tool_call_id for tool in tools}
-        missing = {
+        approved_member_ids = {
             call.tool_call_id
             for call in decided
             if call.confirmed and call.tool_call_id in pending_ids and call.tool_call_id not in team_ids
         }
+        missing = approved_member_ids.copy()
+        member_failure = None
         for member in getattr(response, "member_responses", None) or []:
             for call in getattr(member, "tools", None) or []:
                 if getattr(call, "result", None) is not None:
-                    missing.discard(getattr(call, "tool_call_id", None))
+                    call_id = getattr(call, "tool_call_id", None)
+                    missing.discard(call_id)
+                    # The member's model can fail after the tool ran while the leader still completes.
+                    if call_id in approved_member_ids and member_failure is None:
+                        member_failure = failed_run_response(member, usage_service.model_of(team)[0], outcomes)
         if missing:
             for outcome in outcomes:
                 if outcome["tool_call_id"] in missing:
@@ -1245,6 +1251,9 @@ async def commit_team_run_v2(
                 },
                 status_code=502,
             )
+
+        if member_failure is not None:
+            return member_failure
 
         return TeamRunResponse(
             content=response.content or "",  # type: ignore[arg-type]
