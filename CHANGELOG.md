@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Team commits now return a 502 with per-call outcomes if an approved member call has no
-  result and the team did not pause again. Previously the API reported completion (#301).
+  result and the team did not pause again. Previously the API reported completion (#301, @rajshadow).
 
 ## [0.5.1] - 2026-12-14
 
