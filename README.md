@@ -112,7 +112,7 @@ For container workers, install the extra you need: `uv tool install "hivegate-ai
 
 > Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop) installed and running, Python 3.11+.
 
-### 1. Clone and configure
+#### 1. Clone and configure
 
 ```sh
 git clone https://github.com/hivegate-ai/hivegate
@@ -127,7 +127,7 @@ Edit `.env` **before starting the server**. The server reads it once at startup,
 
 The database settings in `.env.example` already match the Postgres that Docker Compose starts.
 
-### 2. Start
+#### 2. Start
 
 ```sh
 # Start PostgreSQL + Qdrant (seeds demo agents automatically)
@@ -140,7 +140,7 @@ docker compose up -d
 ./scripts/start_server.sh
 ```
 
-### 3. Explore
+#### 3. Explore
 
 ```sh
 # API docs (interactive)
@@ -153,7 +153,7 @@ curl http://localhost:8000/v2/agents
 curl http://localhost:8000/v2/agents/demo-assistant
 ```
 
-### 4. Chat with an agent
+#### 4. Chat with an agent
 
 ```sh
 curl -X POST http://localhost:8000/v2/agents/demo-assistant/chat \
@@ -170,7 +170,7 @@ curl -X POST http://localhost:8000/v2/agents/demo-assistant/chat \
 
 If the reply mentions an invalid API key, check the model key in `.env` and restart the server. To pick a different model, see [Choosing a model](#choosing-a-model).
 
-### 5. Stop services
+#### 5. Stop services
 
 ```sh
 docker compose down        # Keep data
