@@ -1,29 +1,30 @@
 # HiveGate: AI agent runtime
 
-**Run your Agno agents as a production API.**
+**Let your AI agents act inside your users' accounts, safely.**
 
 [![HiveGate](https://hivegate.dev/assets/og-image.png)](https://hivegate.dev/?utm_source=github-readme)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![GitHub stars](https://img.shields.io/github/stars/hivegate-ai/hivegate?style=social)](https://github.com/hivegate-ai/hivegate/stargazers)
 [![CI](https://github.com/hivegate-ai/hivegate/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hivegate-ai/hivegate/actions/workflows/ci.yml)
 [![Latest release](https://img.shields.io/github/v/release/hivegate-ai/hivegate)](https://github.com/hivegate-ai/hivegate/releases/latest)
-[![Last commit](https://img.shields.io/github/last-commit/hivegate-ai/hivegate)](https://github.com/hivegate-ai/hivegate/commits/main)
-[![Discussions](https://img.shields.io/github/discussions/hivegate-ai/hivegate)](https://github.com/hivegate-ai/hivegate/discussions)
-[![Open Source Helpers](https://www.codetriage.com/hivegate-ai/hivegate/badges/users.svg)](https://www.codetriage.com/hivegate-ai/hivegate)
-[![Verified on FreeAPI](https://findfreeapi.com/api/badge/hivegate)](https://findfreeapi.com/en/service/hivegate)
 
-HiveGate is an open-source FastAPI service built on [Agno 3](https://github.com/agno-agi/agno). You write the agent, and HiveGate gives it what production needs:
-- per-user sessions
-- OAuth tokens for Google and Microsoft
-- human approval for risky tool calls
-- multi-agent teams with a supervisor
-- versioned prompts
-- token usage and cost metering
-- tracing
+HiveGate is an open-source FastAPI service built on [Agno 3](https://github.com/agno-agi/agno). Each user connects Google or Microsoft once. Your agents then work in that user's mail, calendar, contacts, files and tasks as that user, and the run pauses for a yes before an action like sending an email.
 
-**[Website](https://hivegate.dev/?utm_source=github-readme)** · **[Docs](https://hivegate.dev/docs/?utm_source=github-readme)** · **[Deploy guide](https://hivegate.dev/deploy/?utm_source=github-readme)** · **[Discussions](https://github.com/hivegate-ai/hivegate/discussions)** · **[Roadmap](https://github.com/hivegate-ai/hivegate/issues/72)**
+> Not a request-routing API gateway like Kong. HiveGate runs AI agents and exposes them over a REST API. It was called Agents Gateway before.
+
+**[Website](https://hivegate.dev/?utm_source=github-readme)** · **[Docs](https://hivegate.dev/docs/?utm_source=github-readme)** · **[Deploy guide](https://hivegate.dev/deploy/?utm_source=github-readme)** · **[Discussions](https://github.com/hivegate-ai/hivegate/discussions)** · **[Roadmap](https://github.com/hivegate-ai/hivegate/issues/72)** · **[Contributors](#contributors)**
+
+## What you get
+
+- **Per-user OAuth** for Google and Microsoft, stored once and refreshed for you
+- **Human approval** in the built-in toolkits: actions like sending an email wait until someone approves or declines
+- **MCP servers** registered once and attached to any agent, with their headers encrypted
+- **Agents, prompts and skills as data**, managed through the API with no redeploy
+- **Supervisor teams** with Docker or Kubernetes workers, including Claude Code
+- **Tokens and USD cost** recorded for model calls, plus tracing
+
+## A running agent in five commands
 
 ```sh
 uv tool install hivegate-ai   # or: pipx install hivegate-ai
@@ -33,19 +34,33 @@ docker compose up -d       # Postgres + Qdrant, seeds demo agents
 hivegate serve             # http://127.0.0.1:8000/docs
 ```
 
-Install it as a tool rather than into a project's environment: the package's top-level modules have generic names (`api`, `agents`, `db`) that can clash with other libraries.
-
-To upgrade, run `uv tool upgrade hivegate-ai`, then `hivegate migrate`. To work on HiveGate itself, see the [Quickstart](#quickstart), which runs from a clone.
-
-For container workers, install the extra you need: `uv tool install "hivegate-ai[docker]"` or `"hivegate-ai[kubernetes]"`.
-
-Or deploy the prebuilt image in one click:
+See [install notes](#install-notes) for upgrades and container workers. Or deploy the prebuilt image in one click:
 
 [![Deploy on Railway](https://railway.app/button.svg)](https://railway.app/template?template=https://github.com/hivegate-ai/deploy)
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/hivegate-ai/deploy)
 [![Deploy to Koyeb](https://img.shields.io/badge/Deploy%20to-Koyeb-121212?style=for-the-badge&logo=koyeb&logoColor=white)](https://app.koyeb.com/deploy?type=git&repository=github.com/hivegate-ai/deploy)
 
-> HiveGate is not a request-routing API gateway like Kong. It runs AI agents and exposes them over a REST API.
+## See approval work
+
+An agent with the email toolkit, for a user who has connected Gmail. Fields are shortened here; `/docs` has the full schema.
+
+```text
+POST /v2/agents/my-assistant/chat
+{ "message": "Email Dana that the review moved to Friday", "stream": false,
+  "user_id": "u_42", "session_id": "s_1", "timezone": "Europe/London", "locale": "en-GB" }
+
+-> "status": "PAUSED", "run_id": "...",
+   "tools": [{ "tool_call_id": "...", "tool_name": "send_email",
+               "requires_confirmation": true, "tool_args": { ... } }]
+
+POST /v2/agents/my-assistant/chat/commit
+{ "run_id": "...", "stream": false, "user_id": "u_42", "session_id": "s_1",
+  "updated_tools": [{ "tool_call_id": "...", "confirmed": true }] }
+
+-> the email goes out from the user's own Gmail, and the run carries on
+```
+
+Send `"confirmed": false` and nothing is sent. The agent is told, and replies.
 
 ## Why HiveGate, and when you don't need it
 
@@ -62,23 +77,42 @@ HiveGate is for when your agents act *for your users*, in their own accounts, an
 
 ## Features
 
+**Users and access**
+- **Token Management** - Secure OAuth token storage with auto-refresh
+- **Toolkits** - Pre-built integrations for Calendar, Email, Contacts, Drive (Google & Microsoft), plus Claude Code and managed-agent providers
+
+**Agents and teams**
 - **Agent Management** - Create, configure, and manage AI agents via REST API
 - **Team Orchestration** - Compose agents into teams for multi-agent workflows
 - **Supervisor Platform** - Supervisor/worker execution with job queues, approval flows, and containerized runners (Docker & Kubernetes)
 - **Skills & Evaluations** - Reusable skill definitions and a built-in evaluation framework for agent quality
 - **Knowledge Base** - Store and index documents for agent retrieval (Qdrant)
 - **Prompts Service** - Versioned prompt templates with pluggable storage (PostgreSQL, LangSmith)
-- **Token Management** - Secure OAuth token storage with auto-refresh
-- **Toolkits** - Pre-built integrations for Calendar, Email, Contacts, Drive (Google & Microsoft), plus Claude Code and managed-agent providers
+
+**Running it in production**
 - **Usage & Cost Metering** - Every model call recorded with its tokens and USD cost, queryable through the `/usage` API
 - **Prompt Caching** - Claude models cache tools, the system prompt and the conversation, so repeat input bills at a fraction of the price
 - **Observability** - Pluggable tracing and logging (OpenTelemetry, Sentry, OTLP)
 
+### MCP servers
+
+Register an HTTP MCP server once at `/v2/mcp-servers`, then attach it to any agent by id with `PUT /v2/agents/{id}/mcp-servers`. Its headers are encrypted at rest and never returned. Want a server's OAuth setup looked into? [Open an issue](https://github.com/hivegate-ai/hivegate/issues/new/choose).
+
 ## Quickstart
+
+### Install notes
+
+Install it as a tool rather than into a project's environment: the package's top-level modules have generic names (`api`, `agents`, `db`) that can clash with other libraries.
+
+To upgrade, run `uv tool upgrade hivegate-ai`, then `hivegate migrate`. To work on HiveGate itself, see [Run from a clone](#run-from-a-clone).
+
+For container workers, install the extra you need: `uv tool install "hivegate-ai[docker]"` or `"hivegate-ai[kubernetes]"`.
+
+### Run from a clone
 
 > Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop) installed and running, Python 3.11+.
 
-### 1. Clone and configure
+#### 1. Clone and configure
 
 ```sh
 git clone https://github.com/hivegate-ai/hivegate
@@ -93,7 +127,7 @@ Edit `.env` **before starting the server**. The server reads it once at startup,
 
 The database settings in `.env.example` already match the Postgres that Docker Compose starts.
 
-### 2. Start
+#### 2. Start
 
 ```sh
 # Start PostgreSQL + Qdrant (seeds demo agents automatically)
@@ -106,7 +140,7 @@ docker compose up -d
 ./scripts/start_server.sh
 ```
 
-### 3. Explore
+#### 3. Explore
 
 ```sh
 # API docs (interactive)
@@ -119,7 +153,7 @@ curl http://localhost:8000/v2/agents
 curl http://localhost:8000/v2/agents/demo-assistant
 ```
 
-### 4. Chat with an agent
+#### 4. Chat with an agent
 
 ```sh
 curl -X POST http://localhost:8000/v2/agents/demo-assistant/chat \
@@ -136,7 +170,7 @@ curl -X POST http://localhost:8000/v2/agents/demo-assistant/chat \
 
 If the reply mentions an invalid API key, check the model key in `.env` and restart the server. To pick a different model, see [Choosing a model](#choosing-a-model).
 
-### 5. Stop services
+#### 5. Stop services
 
 ```sh
 docker compose down        # Keep data
@@ -397,6 +431,23 @@ OTEL_OTLP_ENDPOINT=http://collector:4317
 
 HiveGate is built in the open, and these people have contributed to it:
 
+<!-- contributor avatars -->
+<p>
+<a href="https://github.com/cestercian"><img src="https://github.com/cestercian.png?size=96" width="48" height="48" alt="@cestercian" title="@cestercian"></a>
+<a href="https://github.com/rathi-mohit"><img src="https://github.com/rathi-mohit.png?size=96" width="48" height="48" alt="@rathi-mohit" title="@rathi-mohit"></a>
+<a href="https://github.com/shashank1027"><img src="https://github.com/shashank1027.png?size=96" width="48" height="48" alt="@shashank1027" title="@shashank1027"></a>
+<a href="https://github.com/ompatil1906"><img src="https://github.com/ompatil1906.png?size=96" width="48" height="48" alt="@ompatil1906" title="@ompatil1906"></a>
+<a href="https://github.com/coughlmao"><img src="https://github.com/coughlmao.png?size=96" width="48" height="48" alt="@coughlmao" title="@coughlmao"></a>
+<a href="https://github.com/yusufthecoder474"><img src="https://github.com/yusufthecoder474.png?size=96" width="48" height="48" alt="@yusufthecoder474" title="@yusufthecoder474"></a>
+<a href="https://github.com/Arun100203"><img src="https://github.com/Arun100203.png?size=96" width="48" height="48" alt="@Arun100203" title="@Arun100203"></a>
+<a href="https://github.com/rajshadow"><img src="https://github.com/rajshadow.png?size=96" width="48" height="48" alt="@rajshadow" title="@rajshadow"></a>
+<a href="https://github.com/arpitkjaiswal"><img src="https://github.com/arpitkjaiswal.png?size=96" width="48" height="48" alt="@arpitkjaiswal" title="@arpitkjaiswal"></a>
+<a href="https://github.com/rayulumukku"><img src="https://github.com/rayulumukku.png?size=96" width="48" height="48" alt="@rayulumukku" title="@rayulumukku"></a>
+<a href="https://github.com/visveshkhanna"><img src="https://github.com/visveshkhanna.png?size=96" width="48" height="48" alt="@visveshkhanna" title="@visveshkhanna"></a>
+<a href="https://github.com/InesZenkri"><img src="https://github.com/InesZenkri.png?size=96" width="48" height="48" alt="@InesZenkri" title="@InesZenkri"></a>
+<a href="https://github.com/Vancir"><img src="https://github.com/Vancir.png?size=96" width="48" height="48" alt="@Vancir" title="@Vancir"></a>
+</p>
+
 - [@cestercian](https://github.com/cestercian) — documented `DEFAULT_CHAT_MODEL` (#76), the
   project's first outside contribution
 - [@rathi-mohit](https://github.com/rathi-mohit) — corrected the `cors_origin_list`
@@ -454,6 +505,7 @@ HiveGate is built in the open, and these people have contributed to it:
 
 There are [good first issues](https://github.com/hivegate-ai/hivegate/labels/good%20first%20issue)
 open now, each small and self-contained. Comment on one and it's yours.
+[How credit works](CONTRIBUTING.md#how-you-get-credited): your name and what you did are added here.
 
 **I use an AI assistant to keep up with issues and PRs.** It checks the repo every hour and
 drafts replies to claims, questions and reviews, which post under my account. Some of those
@@ -461,6 +513,12 @@ replies end with a "Generated by Claude Code" line. Decisions about merging, pri
 roadmap stay with me, and if a reply looks wrong, say so in the thread and I'll correct it.
 
 ## Support
+
+[![GitHub stars](https://img.shields.io/github/stars/hivegate-ai/hivegate?style=social)](https://github.com/hivegate-ai/hivegate/stargazers)
+[![Last commit](https://img.shields.io/github/last-commit/hivegate-ai/hivegate)](https://github.com/hivegate-ai/hivegate/commits/main)
+[![Discussions](https://img.shields.io/github/discussions/hivegate-ai/hivegate)](https://github.com/hivegate-ai/hivegate/discussions)
+[![Open Source Helpers](https://www.codetriage.com/hivegate-ai/hivegate/badges/users.svg)](https://www.codetriage.com/hivegate-ai/hivegate)
+[![Verified on FreeAPI](https://findfreeapi.com/api/badge/hivegate)](https://findfreeapi.com/en/service/hivegate)
 
 - [Agno Documentation](https://docs.agno.com)
 - [Report an Issue](https://github.com/hivegate-ai/hivegate/issues)
