@@ -348,6 +348,48 @@ class TeamMemberCommitTest(unittest.TestCase):
             response.json()["tools"],
         )
 
+    def test_member_model_failure_after_approval(self):
+        self._check_member_model_failure(stream=False)
+
+    def test_member_model_failure_after_approval_from_a_streamed_pause(self):
+        self._check_member_model_failure(stream=True)
+
+    def _check_member_model_failure(self, stream):
+        self.script(_Script(DELEGATE), _FailingScript(DELETE_7, fail_at=2))
+        run_id = self.chat(stream=stream)
+        approval = {"tool_call_id": "toolu_delete_7", "confirmed": True}
+
+        response = self.commit(run_id, approval)
+
+        self.assertEqual(self.deleted, [7])
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(response.json()["error_code"], "model_provider_error")
+        self.assertNotIn("provider down", response.text)
+        self.assertEqual(
+            [{"tool_call_id": "toolu_delete_7", "tool_name": "delete_budget", "outcome": "ran"}],
+            response.json()["tools"],
+        )
+        self.assertEqual(self.commit(run_id, approval).status_code, 410)
+        self.assertEqual(self.deleted, [7])
+
+    def test_an_error_from_an_unrelated_member_does_not_fail_the_commit(self):
+        from agno.models.response import ToolExecution
+
+        self.script(_Script(DELEGATE), _Script(DELETE_7))
+        run_id = self.chat()
+        approved = ToolExecution(tool_call_id="toolu_delete_7", result="deleted")
+        other = ToolExecution(tool_call_id="other", result="done")
+        members = [
+            SimpleNamespace(status="error", tools=[other]),
+            SimpleNamespace(status="completed", tools=[approved]),
+        ]
+        run = SimpleNamespace(status="completed", tools=[], member_responses=members, content="done")
+        with patch.object(Team, "acontinue_run", new_callable=AsyncMock, return_value=run):
+            response = self.commit(run_id, {"tool_call_id": "toolu_delete_7", "confirmed": True})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["status"], "completed")
+
     def test_a_failed_commit_lists_an_approved_member_call_that_ran(self):
         # The leader's model fails after the member's approved call ran (#282).
         self.script(_FailingScript(DELEGATE, fail_at=2), _Script(DELETE_7))
