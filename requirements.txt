@@ -14,7 +14,7 @@ attrs==26.1.0
 beartype==0.23.1
 beautifulsoup4==4.15.0
 cachetools==8.0.5
-caio==0.12.10
+caio==1.0.0
 certifi==2026.11.20
 cffi==2.1.1
 charset-normalizer==3.5.3
