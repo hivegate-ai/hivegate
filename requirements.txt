@@ -85,7 +85,7 @@ opentelemetry-instrumentation-asgi==0.67b1
 opentelemetry-instrumentation-fastapi==0.67b1
 opentelemetry-instrumentation-httpx==0.67b1
 opentelemetry-instrumentation-logging==0.67b1
-opentelemetry-instrumentation-sqlalchemy==0.67b1
+opentelemetry-instrumentation-sqlalchemy==0.67b2
 opentelemetry-proto==1.46.1
 opentelemetry-sdk==1.46.1
 opentelemetry-semantic-conventions==0.67b1
