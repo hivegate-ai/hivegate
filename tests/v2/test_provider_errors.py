@@ -533,7 +533,7 @@ def test_billing_error_on_commit_keeps_its_actionable_message(commit, stream):
 
 
 def decided_calls():
-    """A paused run's calls as agno leaves them when the model fails after the approved ones ran."""
+    """Decisions with and without recorded results when a commit fails."""
 
     def call(call_id, confirmed, result=None, tool_call_error=None):
         return ToolExecution(
@@ -546,6 +546,10 @@ def decided_calls():
 
     return [
         call("ran", True, result="{'id': 'task'}", tool_call_error=False),
+        call("missing", True),
+        call("no_return", True, result="None"),
+        call("empty", True, result=""),
+        call("error_only", True, tool_call_error=True),
         call("raised", True, result="boom", tool_call_error=True),
         # Toolkits catch their own errors and return an error card, which agno stores as a string.
         call("card", True, result="{'card': 'error', 'message': 'Could not update the task (HTTP 500).'}"),
@@ -556,6 +560,10 @@ def decided_calls():
 
 OUTCOMES = [
     {"tool_call_id": "ran", "tool_name": "update_task", "outcome": "ran"},
+    {"tool_call_id": "missing", "tool_name": "update_task", "outcome": "unknown"},
+    {"tool_call_id": "no_return", "tool_name": "update_task", "outcome": "ran"},
+    {"tool_call_id": "empty", "tool_name": "update_task", "outcome": "ran"},
+    {"tool_call_id": "error_only", "tool_name": "update_task", "outcome": "failed"},
     {"tool_call_id": "raised", "tool_name": "update_task", "outcome": "failed"},
     {"tool_call_id": "card", "tool_name": "update_task", "outcome": "failed"},
     {"tool_call_id": "declined", "tool_name": "update_task", "outcome": "declined"},
@@ -613,7 +621,7 @@ def test_failed_team_commit_reports_what_became_of_the_teams_own_calls(commit):
 @pytest.mark.parametrize("commit", ["team"], indirect=True)
 @pytest.mark.parametrize("error_class", [ModelProviderError, ModelAuthenticationError])
 def test_thrown_provider_error_on_team_commit_reports_each_decided_call(commit, error_class):
-    # No continued run to read: approved calls are listed as `ran`, as on an agent commit.
+    # Without a continued run, the team has only the decisions, even for calls that ran.
     runner = Resumer(exception=error_class(RAW_ERROR, status_code=401))
     cached = [
         ToolExecution(tool_call_id=call.tool_call_id, tool_name="update_task", confirmed=call.confirmed)
@@ -622,9 +630,13 @@ def test_thrown_provider_error_on_team_commit_reports_each_decided_call(commit, 
     response = commit.post(runner, tools=cached)
     assert_safe_error(response)
     assert response.json()["tools"] == [
-        {"tool_call_id": "ran", "tool_name": "update_task", "outcome": "ran"},
-        {"tool_call_id": "raised", "tool_name": "update_task", "outcome": "ran"},
-        {"tool_call_id": "card", "tool_name": "update_task", "outcome": "ran"},
+        {"tool_call_id": "ran", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "missing", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "no_return", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "empty", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "error_only", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "raised", "tool_name": "update_task", "outcome": "unknown"},
+        {"tool_call_id": "card", "tool_name": "update_task", "outcome": "unknown"},
         {"tool_call_id": "declined", "tool_name": "update_task", "outcome": "declined"},
     ]
     assert "paused" not in commit.cache

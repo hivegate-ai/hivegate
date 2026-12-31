@@ -1841,23 +1841,26 @@ def _parse_result(result: Any) -> Any:
 
 
 def call_outcomes(tools: Any) -> List[Dict[str, Any]]:
-    """What became of each call the user decided, for a commit whose model call failed afterwards.
+    """What became of each call the user decided when a commit fails.
 
     agno runs the approved calls before it calls the model, so they may have taken effect.
     agno's agent continue runs the cached calls themselves, so they hold the outcomes.
-    A toolkit reports its own failures as an error card rather than raising. Any other approved
-    call counts as `ran`, so a toolkit that reports failure in another shape shows as `ran`.
+    A missing result leaves execution unknown unless the call explicitly failed.
+    Check the raw result because agno stores a tool's None return as the string "None".
     """
     outcomes = []
     for tool in tools or []:
         confirmed = getattr(tool, "confirmed", None)
         if confirmed is None:
             continue
-        result = _parse_result(getattr(tool, "result", None))
+        raw_result = getattr(tool, "result", None)
+        result = _parse_result(raw_result)
         if not confirmed:
             outcome = "declined"
         elif getattr(tool, "tool_call_error", False) or (isinstance(result, dict) and result.get("card") == "error"):
             outcome = "failed"
+        elif raw_result is None:
+            outcome = "unknown"
         else:
             outcome = "ran"
         outcomes.append(

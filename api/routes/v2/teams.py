@@ -1003,9 +1003,9 @@ def _team_call_outcomes(decided: List[Any], response: Any = None) -> List[Dict[s
     """What became of each decided call of a failed team commit, in the agent commit's shape.
 
     agno runs the calls on its own copies, so the outcomes are read from the continued run: the
-    team's own calls in its `tools`, a member's in that member's response. A call it doesn't hold
-    (no continued run, when agno raised) is listed from the decision, as an agent commit lists an
-    approved call with no result.
+    team's own calls in its `tools`, a member's in that member's response. If agno raises
+    without returning a run, we use the decisions alone. An approved call with no recorded
+    result or explicit failure is `unknown`.
     """
     runs = [response, *(getattr(response, "member_responses", None) or [])] if response is not None else []
     ran = {getattr(call, "tool_call_id", None): call for run in runs for call in getattr(run, "tools", None) or []}

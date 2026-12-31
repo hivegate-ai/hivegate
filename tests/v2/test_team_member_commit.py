@@ -432,6 +432,21 @@ class TeamMemberCommitTest(unittest.TestCase):
             response.json()["tools"],
         )
 
+    def test_failure_before_an_approved_tool_runs_reports_unknown(self):
+        self.leader_tools = [self.delete_budget]
+        self.script(_Script(LEADER_DELETE), _Script())
+        run_id = self.chat()
+
+        with patch("agno.team._run._aget_continue_run_messages", side_effect=RuntimeError("offline")):
+            response = self.commit(run_id, {"tool_call_id": "toolu_leader_delete", "confirmed": True})
+
+        self.assertEqual(response.status_code, 502, response.text)
+        self.assertEqual(self.deleted, [])
+        self.assertEqual(
+            [{"tool_call_id": "toolu_leader_delete", "tool_name": "delete_budget", "outcome": "unknown"}],
+            response.json()["tools"],
+        )
+
     def test_a_failed_commit_lists_an_approved_call_of_the_leaders_own_once(self):
         # The team's own call is in both the run's tools and its requirements.
         self.leader_tools = [self.delete_budget]
