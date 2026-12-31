@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `opentelemetry-instrumentation-logging`, which is installed with HiveGate (#304)
 
 ### Fixed
+- On model errors, agent and team commits now report `unknown` for approved calls with no
+  recorded result or explicit failure (#322, PR #325, @rajshadow).
 - Team commits return HTTP 502 if a member's model fails after an approved tool runs.
   The response still reports the executed call as `ran` (#308).
 - Team commits now return a 502 with per-call outcomes if an approved member call has no
